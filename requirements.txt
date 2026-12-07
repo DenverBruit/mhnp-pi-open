@@ -1,0 +1,14 @@
+# The Python packages EVERY Pi needs (meter or 311 filer), at the exact versions meter-01 was running on Nov 14 2026.
+# setup.sh installs this file plus the one or two that fit the Pi's job, so a rebuilt Pi gets the same versions as the working
+# ones instead of whatever is newest that day, and only the packages it will actually use:
+#   requirements.txt                  every Pi
+#   requirements-meter.txt            a meter (anything that is not the filer): the microphone and the sound model
+#   requirements-meter-optional.txt   a meter: nice to have, installed one at a time, allowed to fail
+#   requirements-311.txt              the 311 filer, or a meter that still files its own 311 reports (FILE_311 not 0)
+# Only the packages the code uses are listed; pip adds their helpers by itself.
+#
+# To change a version: update it here, run setup.sh on ONE Pi, watch it for a day, then roll it out.
+# (To see what a Pi has now: ~/Documents/venv/bin/python3 -m pip freeze)
+requests==2.34.2
+python-dotenv==1.2.4
+smbus2==0.6.1

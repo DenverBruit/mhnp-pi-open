@@ -1,0 +1,3 @@
+# The 311 filer, and any meter that files its own 311 reports (a meter with FILE_311=0 never needs this, and never loads it:
+# main.py imports denver_311.py, and so Playwright, only when FILE_311 is on). The browser itself is fetched separately by setup.sh.
+playwright==1.63.0

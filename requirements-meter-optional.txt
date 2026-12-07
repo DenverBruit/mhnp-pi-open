@@ -1,0 +1,6 @@
+# Meters only. Each line is installed on its own and may fail without stopping the build (setup.sh says so and carries on).
+#   scipy:           a better resampler for the siren detector. Without it the detector uses a plain numpy fallback
+#                    (siren_detector.py), so results can differ slightly from a meter that has scipy.
+#   ai-edge-litert:  runs the YAMNet sound model. Without it siren filtering and audio labels are off. It has no wheel for some Python versions.
+scipy==1.18.1
+ai-edge-litert==2.3.0
