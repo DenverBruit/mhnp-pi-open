@@ -1,0 +1,23 @@
+# Never in the repo: this Pi's own settings, login and data
+.env
+.env.*
+venv/
+*.db
+*.db-wal
+*.db-shm
+static/
+Archive/
+update.log
+audio_samples.jsonl
+clips/
+calibration.json
+calibration.tmp
+station_distance.json
+station_distance.tmp
+
+# Downloaded by setup.sh on each Pi
+*.tflite
+yamnet_class_map.csv
+
+__pycache__/
+*.pyc
