@@ -1,83 +1,40 @@
 #!/usr/bin/env bash
-# ONE TIME per Pi: give this Pi read-only access to the mhnp-pi-open repo, and make ~/Documents a copy of it
-# that ./update.sh can bring up to date. Safe to run again.
+# ONE TIME per Pi: make ~/Documents a copy of the public mhnp-pi-open repo that ./update.sh can bring up to date.
+# Safe to run again. Works on a brand-new Pi and on one that already follows the old private repo.
 #
 #   bash pi-git-setup.sh
 #
 # What it does
-#   1. makes a key just for this Pi (~/.ssh/mhnp_pi_deploy) and shows you its public half to add on GitHub as a
-#      READ-ONLY deploy key. Each Pi has its own, so a lost Pi is cut off by deleting its key on GitHub;
-#   2. talks to GitHub over port 443 (some home networks block the usual port 22), and checks it is really GitHub;
-#   3. turns ~/Documents into a checkout of the repo. Your .env, venv, database, model files and reports are
+#   1. checks the Pi can reach the repo over the normal web address (https). The repo is public and holds nothing
+#      secret, so no key or login is needed and nothing is stored on the Pi for GitHub;
+#   2. turns ~/Documents into a checkout of the repo. Your .env, venv, database, model files and reports are
 #      never touched (they are not in the repo). Any code file that differs from the repo is copied to
-#      Archive/pre-git-<date>/ first, so nothing is lost.
+#      Archive/pre-git-<date>/ first, so nothing is lost;
+#   3. if this Pi followed the old private repo (over SSH), points it at the public one instead. The old
+#      read-only key can then be deleted on GitHub (it is no longer used).
 set -euo pipefail
 
 REPO="${REPO:-DenverBruit/mhnp-pi-open}"
+URL="${URL:-https://github.com/$REPO.git}"
 DIR="${DIR:-$HOME/Documents}"
-KEY="$HOME/.ssh/mhnp_pi_deploy"
-ALIAS="github-mhnp"
-# GitHub's published SSH host key fingerprint (docs.github.com > "GitHub's SSH key fingerprints")
-GITHUB_ED25519_FP="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 
 command -v git >/dev/null || { echo "Installing git..."; sudo apt-get update -qq && sudo apt-get install -y -qq git; }
 
-mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-if [ ! -f "$KEY" ]; then
-    ssh-keygen -q -t ed25519 -N "" -C "$(hostname)-mhnp-pi" -f "$KEY"
+if ! git ls-remote --exit-code -q "$URL" main >/dev/null 2>&1; then
+    echo "ERROR: could not reach $URL. Check the Pi's internet connection and try again." >&2
+    exit 1
 fi
-
-if ! grep -q "^Host $ALIAS\$" "$HOME/.ssh/config" 2>/dev/null; then
-    cat >> "$HOME/.ssh/config" <<EOF
-
-Host $ALIAS
-  HostName ssh.github.com
-  Port 443
-  User git
-  IdentityFile $KEY
-  IdentitiesOnly yes
-EOF
-    chmod 600 "$HOME/.ssh/config"
-fi
-
-# Trust GitHub's host key only if it matches the fingerprint GitHub publishes.
-if ! ssh-keygen -F "[ssh.github.com]:443" >/dev/null 2>&1; then
-    scanned="$(ssh-keyscan -t ed25519 -p 443 ssh.github.com 2>/dev/null || true)"
-    fp="$(printf '%s\n' "$scanned" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | head -n1)"
-    if [ -z "$scanned" ] || [ "$fp" != "$GITHUB_ED25519_FP" ]; then
-        echo "ERROR: could not confirm GitHub's identity (got '${fp:-nothing}'). Check the network and try again." >&2
-        exit 1
-    fi
-    printf '%s\n' "$scanned" >> "$HOME/.ssh/known_hosts"
-fi
-
-# GitHub's test login always exits with status 1 (it gives no shell), even when the key works, so read its message instead.
-github_ok() { local out; out="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -T "$ALIAS" 2>&1 || true)"; [[ "$out" == *"successfully authenticated"* ]]; }
-
-if ! github_ok; then
-    echo
-    echo "=== Add this Pi's key on GitHub ==="
-    echo "In the $REPO repo: Settings > Deploy keys > Add deploy key"
-    echo "  Title:  $(hostname)"
-    echo "  Key:    (copy the whole line below)"
-    echo
-    cat "$KEY.pub"
-    echo
-    echo "  Leave 'Allow write access' UNTICKED, then click Add key."
-    echo
-    read -r -p "Press Enter once you've added it... " _
-    if ! github_ok; then
-        echo "ERROR: GitHub still doesn't accept this Pi's key. Check it was pasted whole, in the $REPO repo." >&2
-        exit 1
-    fi
-fi
-echo "GitHub access OK (read-only)."
+echo "GitHub reachable ($REPO)."
 
 mkdir -p "$DIR"
 cd "$DIR"
 if [ ! -d .git ]; then
     git init -q -b main
-    git remote add origin "git@$ALIAS:$REPO.git"
+    git remote add origin "$URL"
+elif [ "$(git remote get-url origin 2>/dev/null || true)" != "$URL" ]; then
+    echo "Pointing this Pi at $URL (it followed: $(git remote get-url origin 2>/dev/null || echo 'nothing'))."
+    git remote remove origin 2>/dev/null || true
+    git remote add origin "$URL"
 fi
 git config core.fileMode false        # files uploaded through github.com lose their "executable" mark; ignore that
 git fetch -q origin main
@@ -102,6 +59,9 @@ chmod +x ./*.sh 2>/dev/null || true
 echo
 echo "Done. $DIR now follows $REPO ($(git log -1 --format='%h %s')). .env, venv and data were left alone."
 echo "From now on, update this Pi with:   bash $DIR/update.sh"
+if [ -f "$HOME/.ssh/mhnp_pi_deploy" ]; then
+    echo "This Pi has an old GitHub key (~/.ssh/mhnp_pi_deploy). It is no longer used: delete its entry on GitHub (the old private mhnp-pi repo > Settings > Deploy keys) and then the file."
+fi
 if [ "$saved" -gt 0 ]; then
     echo "The monitor is still running the OLD code until you restart it:  sudo systemctl restart noise_monitor.service"
 fi
