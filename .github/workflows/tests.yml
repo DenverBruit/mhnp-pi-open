@@ -1,0 +1,43 @@
+name: Tests
+
+# Runs the project's tests (kept in the companion repo mhnp-db-open) against this repo's newest code.
+# When: every push to main and on demand (Actions > Tests > Run workflow).
+# No secrets are needed: both repos are public.
+
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: mhnp-pi
+
+      - uses: actions/checkout@v5
+        with:
+          repository: DenverBruit/mhnp-db-open
+          path: mhnp-db
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Run all tests
+        run: bash mhnp-db/tests/ci.sh
