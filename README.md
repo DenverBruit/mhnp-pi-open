@@ -9,7 +9,7 @@ It never holds anything secret: each Pi's `.env` (with its device token), databa
 |---|---|
 | `main.py`, `siren_detector.py`, `denver_311.py` | the monitor (and, with `ROLE=filer`, the 311 filer) |
 | `setup.sh` | sets a Pi up from scratch (packages, model, service, device token, staying online). Safe to re-run. `bash setup.sh network` redoes just the staying-online part: Wi-Fi power saving off, Wi-Fi retries forever, a network check that reconnects a dropped Wi-Fi (reboots after ~30 min offline), and a hardware watchdog. `bash setup.sh service` redoes just the monitor's service, including its watchdog (restarts a stuck monitor; reasons in `restarts.log`) |
-| `pi-git-setup.sh` | **once per Pi**: read-only access to this repo, and makes `~/Documents` a copy of it |
+| `pi-git-setup.sh` | **once per Pi**: makes `~/Documents` a copy of this repo (no key or login needed) |
 | `requirements*.txt` | the Python packages and their exact versions (what meter-01 ran on Nov 14 2026), split by job: `requirements.txt` for every Pi, `-meter` (microphone, sound model) and `-meter-optional` (scipy, the model runtime) for meters, `-311` (Playwright) for the filer and any meter that files reports; `setup.sh` installs the ones that fit, so every Pi of a kind matches and carries nothing it doesn't use |
 | `update.sh` | brings a Pi up to date, restarts the monitor, **rolls back automatically** if it doesn't come up |
 | `check_meter.sh` | checks a meter end to end and says what's wrong |
@@ -35,7 +35,9 @@ Tip: update one meter first, check it, then do the rest.
 
 ---
 
-## One-time: move an existing meter over (e.g. meter-01)
+## One-time: set up a Pi (new, or one that followed the old private repo)
+
+This repo is public, so a Pi needs no key or login to fetch it.
 
 1. **Get `pi-git-setup.sh` onto the Pi.** Open the file on github.com, click **Raw**, and copy everything. In the
    Pi's Connect shell, type `mkdir -p ~/Documents && cat > ~/Documents/pi-git-setup.sh` (a fresh Lite OS has no
@@ -44,18 +46,17 @@ Tip: update one meter first, check it, then do the rest.
    ```bash
    bash ~/Documents/pi-git-setup.sh
    ```
-3. It prints a key. On github.com, go to this repo > **Settings > Deploy keys > Add deploy key**:
-   - **Title:** the Pi's hostname (e.g. `mhnp-01`)
-   - **Key:** paste the whole line
-   - **Allow write access:** leave it **unticked**
-4. Press Enter on the Pi. It checks GitHub accepts the key, then makes `~/Documents` follow the repo. `.env`, `venv`, the
-   database and the model are left alone. Any code file that differed from the repo is copied to
-   `Archive/pre-git-<date>/` first.
-5. Restart onto the repo's code and check it:
+   It makes `~/Documents` follow this repo. `.env`, `venv`, the database and the model are left alone. Any code file
+   that differed from the repo is copied to `Archive/pre-git-<date>/` first. If the Pi still followed the old private
+   repo, it is pointed at this one; the script then tells you the old key on GitHub can be deleted.
+3. Restart onto the repo's code and check it:
    ```bash
    sudo systemctl restart noise_monitor.service
    bash ~/Documents/check_meter.sh
    ```
+
+A Pi that already follows a repo can also be moved by hand:
+`cd ~/Documents && git remote set-url origin https://github.com/DenverBruit/mhnp-pi-open.git && bash update.sh`.
 
 ---
 
@@ -68,7 +69,7 @@ Every Pi is named after the **physical unit**, not the station it serves, becaus
 | Hostname | `mhnp-NN`, numbered in build order, never reused | `mhnp-03` |
 | The 311 filer Pi | `mhnp-311` | |
 | Username | `mhnp` on every Pi. Not `pi`. | `/home/mhnp/Documents` |
-| Box label, GitHub deploy key title, Raspberry Pi Connect name | same as the hostname | `MHNP-03` |
+| Box label, Raspberry Pi Connect name | same as the hostname | `MHNP-03` |
 | Station ID (Supabase, the site) | `meter-NN`: *where* a monitor is | `meter-01` |
 
 The device token links a Pi's serial to a station, so a swap is just "mhnp-03 now runs meter-01". Existing Pis keep their
@@ -206,10 +207,11 @@ Use it only on the project's own test meter, and run `check_meter.sh` before a m
 
 ## If a meter is lost, stolen or retired
 
-Cut it off in three places. None of them affects the other meters.
+Cut it off in two places. Neither affects the other meters.
 1. **Supabase:** `select public.revoke_device_token('<serial>');` (it can no longer write anything).
-2. **GitHub:** this repo > Settings > Deploy keys > delete its key (it can no longer fetch code).
-3. **Raspberry Pi Connect:** remove the device from your account.
+2. **Raspberry Pi Connect:** remove the device from your account.
+
+The code in this repo is public and secret-free, so there is nothing to cut off on GitHub.
 
 ---
 
