@@ -1,4 +1,4 @@
-# mhnp-pi: the code that runs on every meter
+# mhnp-pi-open: the code that runs on every meter
 
 The code that runs on every Mile High Noise Project meter: the sound monitor and the 311 report filer. Published so that
 researchers, city staff and anyone else can check how the numbers are made. See `LICENSE`, and the notes at the end of this file.
@@ -103,7 +103,7 @@ its device token and its `.env`. A copied card would share all of those with the
    **Oct third-octave bands (optional, Oct sensor only):** add `OCT_BANDS=1` to `.env` and restart `noise_monitor.service`.
    The monitor then sets the sensor's averaging time to 125 ms and stores, with each loud pass, the 27 band levels (20 Hz to
    8 kHz, unweighted) at the reading where the pass peaked in dBA and at the one where it peaked in dBC. Run `oct_bands.sql`
-   in Supabase first (from the mhnp-db repo), and do the by-hand register check in that repo's notes before turning it on. On a
+   in Supabase first (from the mhnp-db-open repo), and do the by-hand register check in that repo's notes before turning it on. On a
    legacy sensor the setting does nothing. The log says "Oct band recording on" at each start.
 3. **Raspberry Pi Connect.** If Imager didn't set it up, on the Pi run `rpi-connect on` and `rpi-connect signin` (Raspberry
    Pi OS Lite already includes the Lite version of Connect; don't install the full `rpi-connect` on it). Then run
@@ -112,7 +112,7 @@ its device token and its `.env`. A copied card would share all of those with the
    Connect shell.
 4. **Code access.** Follow "move an existing meter over", steps 1–4. It creates `~/Documents` with the code.
 5. **Make its device token.** Find the Pi's serial with `awk '/^Serial/ {print $3}' /proc/cpuinfo`. Then in the Supabase
-   SQL editor run (while testing at home use the hidden `bench-zero` station; see mhnp-db `sql/bench_station.sql`):
+   SQL editor run (while testing at home use the hidden `bench-zero` station; see mhnp-db-open `sql/bench_station.sql`):
    ```sql
    select public.issue_device_token('<serial>', 'bench-zero');
    ```
@@ -145,7 +145,7 @@ its device token and its `.env`. A copied card would share all of those with the
    access point or extender near it. A metal box and a wall between it and the router both cost signal, so judge it
    in its final spot with the lid closed. Every meter also reports its signal (and the weakest since the last report)
    to the database every few minutes (`devices.wifi_signal_dbm`, `wifi_signal_min_dbm`, from `wifi_signal.sql` in
-   `mhnp-db`), and logs a warning when it drops below `WIFI_WARN_DBM` (default -75), so a marginal site shows up
+   `mhnp-db-open`), and logs a warning when it drops below `WIFI_WARN_DBM` (default -75), so a marginal site shows up
    before it starts dropping out.
    In Supabase, set the station's `sensor_distance_ft` (distance to the middle of the nearest lane) and its corridor.
 
@@ -183,7 +183,7 @@ I2C sensor, so until the PCB sensor is connected the monitor just keeps looking 
 
 Filing a 311 report means running a full Chromium browser, which a Pi Zero 2 meter can't do safely next to the sound model.
 So one Pi at home (a Pi 4) files the queued reports for **every** station; the meters only measure. It has no sensor or
-microphone, and it takes each station's numbers for the day from the database (mhnp-db `sql/report_filer.sql`).
+microphone, and it takes each station's numbers for the day from the database (mhnp-db-open `sql/report_filer.sql`).
 
 1. Build it like a meter (steps 1-4 above, hostname `mhnp-311`), without the sensor or microphone.
 2. Token, in the Supabase SQL editor: `select public.issue_filer_token('<serial>');`
