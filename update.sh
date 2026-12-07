@@ -26,7 +26,7 @@ note() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> update.log; }
 short() { git log -1 --format='%h (%ad) %s' --date=short "$1"; }
 
 if ! git fetch -q origin main; then
-    echo "Could not reach GitHub. Check the Pi's internet, or whether its deploy key is still listed on GitHub."
+    echo "Could not reach GitHub. Check the Pi's internet. If it still follows the old private repo, run  bash pi-git-setup.sh  to point it at the public one."
     exit 1
 fi
 OLD="$(git rev-parse HEAD)"
