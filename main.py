@@ -46,12 +46,13 @@ Environment (systemd unit or .env next to this file)
                                    catch). Separate from events: never counted on the site, never in a 311 report, no audio model run.
                                    Kept in SQLite and uploaded in batches (noise_passes, passes.sql), like the minute summaries.
                                    Each pass also records its highest dBZ reading and its dBZ sound exposure (max_dbz, lze; dbz.sql).
-    OCT_BANDS                      default 0 (off). Only on an Oct sensor (VERSION 0xAD): set the sensor's averaging time to 125 ms and
-                                   record the 27 third-octave band levels (20 Hz to 8 kHz, unweighted dB SPL) of the reading where each
-                                   pass peaked in dBA and of the one where it peaked in dBC (bands_at_max_dba, bands_at_max_dbc;
+    OCT_BANDS                      default 1 (on, automatic): acts only when the sensor's VERSION register says Oct (0xAD), so a legacy
+                                   sensor ignores it and a swapped sensor needs no .env change; set 0 to switch it off. On an Oct
+                                   sensor: set the sensor's averaging time to 125 ms and record the 27 third-octave band levels
+                                   (20 Hz to 8 kHz, unweighted dB SPL) of the reading where each pass peaked in dBA and of the one where it peaked in dBC (bands_at_max_dba, bands_at_max_dbc;
                                    oct_bands.sql must be run in Supabase first, or the bands are dropped on upload). Ignored on a
                                    legacy sensor. Band levels get no dBA/dBC calibration offset: check them against a reference first.
-    OCT_SERIES                     default 0 (off). Needs OCT_BANDS=1. Also keep EVERY band reading of each pass (one per quarter second
+    OCT_SERIES                     default 0 (off). Needs OCT_BANDS on (the default). Also keep EVERY band reading of each pass (one per quarter second
                                    while the sound is loud enough to read bands), not just the two peak ones, so the spectrum can be
                                    followed through the pass (bands_series, stored in noise_pass_series; oct_band_series.sql must be
                                    run in Supabase first, or the series is dropped on upload). About 3 KB per pass.
@@ -181,7 +182,7 @@ MINUTE_BATCH_MAX = 60          # minute rows per upload request
 MINUTE_KEEP_SYNCED_DAYS = 7    # uploaded minute rows kept on the Pi this long
 MINUTE_KEEP_UNSYNCED_DAYS = 30 # rows that never uploaded are dropped after this long (the SD card is not an archive)
 PASS_LOG = os.getenv("PASS_LOG", "1").strip().lower() not in ("0", "false", "no", "off")
-OCT_BANDS = os.getenv("OCT_BANDS", "0").strip().lower() in ("1", "true", "yes", "on")
+OCT_BANDS = os.getenv("OCT_BANDS", "1").strip().lower() in ("1", "true", "yes", "on")   # on by default: acts only on an Oct sensor
 OCT_SERIES = os.getenv("OCT_SERIES", "0").strip().lower() in ("1", "true", "yes", "on")   # also needs OCT_BANDS
 PASS_FLOOR_DBA = float(os.getenv("PASS_FLOOR_DBA", 75.0))
 PASS_FLOOR_DBC = float(os.getenv("PASS_FLOOR_DBC", 85.0))
@@ -277,6 +278,7 @@ class State:
     minutes_retry_at: float = 0.0  # monotonic time before which minute summaries are not uploaded (after a 404)
     passes_retry_at: float = 0.0   # the same for the pass log
     sensor_uid: str | None = None   # unique ID of the attached sound sensor (read when it is opened)
+    sensor_model: str | None = None  # "legacy", "Oct" or "unknown 0xNN": from the sensor's VERSION register (read when it is opened)
     # Sensor status for the alive message (devices_sensor_status.sql), so a bad spell can be read from the database without
     # logging in to the Pi. A spell starts at the first failed second, but only counts once it lasts 10 s (the first reconnect):
     # the single bad seconds that come and go around a recovery are not spells.
@@ -1597,6 +1599,17 @@ def _boot_time_iso() -> str | None:
     return iso_utc(datetime.fromtimestamp(time.time() - up, timezone.utc).replace(second=0, microsecond=0))
 
 
+def bands_mode() -> str | None:
+    """What this meter records of the Oct band levels, for the alive message: 'off' (a legacy sensor, an unknown one, or OCT_BANDS=0),
+    'peaks' (the 27 bands at each pass's dBA and dBC peaks) or 'series' (every band reading of each pass, OCT_SERIES). None until
+    the sensor has been opened once, because the model is not known before that."""
+    if state.sensor_model is None:
+        return None
+    if OCT_BANDS and state.sensor_model == KNOWN_VERSIONS[VERSION_OCT]:
+        return "series" if OCT_SERIES else "peaks"
+    return "off"
+
+
 class HealthWatch:
     """Samples the Pi's health about once a minute and keeps the hottest reading between heartbeats."""
 
@@ -1659,6 +1672,9 @@ class HealthWatch:
             "sensor_reconnects": state.sensor_reconnects,
             "sensor_last_bad_from": state.sensor_last_spell.get("from"),
             "sensor_last_bad_to": state.sensor_last_spell.get("to"),
+            # Which sensor and what is recorded with it (devices_sensor_model.sql adds the columns; until then the database ignores these)
+            "sensor_model": state.sensor_model,
+            "bands_mode": bands_mode(),
             # Calibration in use (calibration.sql adds the columns; until then the database ignores these)
             **calibration.report(),
         }
@@ -2073,6 +2089,7 @@ class SoundSensor:
             if uid != "unknown":
                 state.sensor_uid = uid
             self.version = version
+            state.sensor_model = KNOWN_VERSIONS.get(version, f"unknown 0x{version:02X}")
             if version in KNOWN_VERSIONS:
                 log.info("Sensor VERSION 0x%02X (%s), unique ID %s", version, KNOWN_VERSIONS[version], uid)
                 # Clear the sensor's stats once, at start-up. Not on reconnects: when readings go bad (meter-01, weekday

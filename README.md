@@ -101,12 +101,14 @@ its device token and its `.env`. A copied card would share all of those with the
    after ~100 ms but its readings need about a second). After a power cycle the log says "Power cycle confirmed" if the sensor
    really reset, or warns that it "did not fully lose power" (check the buffer wiring). The legacy sensor draws about 2 mA, so a GPIO
    pin can power it; its 15 uF input capacitor is the one thing to test (cycle it 50 times, then `vcgencmd get_throttled` should be 0x0).
-   **Oct third-octave bands (optional, Oct sensor only):** add `OCT_BANDS=1` to `.env` and restart `noise_monitor.service`.
-   The monitor then sets the sensor's averaging time to 125 ms and stores, with each loud pass, the 27 band levels (20 Hz to
-   8 kHz, unweighted) at the reading where the pass peaked in dBA and at the one where it peaked in dBC. Run `oct_bands.sql`
-   in Supabase first (from the mhnp-db-open repo), and do the by-hand register check in that repo's notes before turning it on. On a
-   legacy sensor the setting does nothing. The log says "Oct band recording on" at each start.
-   **Oct band series (optional, needs `OCT_BANDS=1`):** add `OCT_SERIES=1` as well to keep every band reading of each loud
+   **Oct third-octave bands (automatic on an Oct sensor):** the monitor reads the sensor's VERSION at every start, so nothing needs
+   setting in `.env`: on an Oct sensor it sets the sensor's averaging time to 125 ms and stores, with each loud pass, the 27 band
+   levels (20 Hz to 8 kHz, unweighted) at the reading where the pass peaked in dBA and at the one where it peaked in dBC; on a
+   legacy sensor it does nothing; a swapped sensor just works. `OCT_BANDS=0` switches it off. Run `oct_bands.sql` in Supabase first
+   (from the mhnp-db-open repo), or the bands are dropped on upload, and do the by-hand register check in that repo's notes. The log
+   says "Oct band recording on" at each start. The meter also reports the sensor model and what it records to the database
+   (`devices.sensor_model`, `devices.bands_mode`; run `devices_sensor_model.sql`).
+   **Oct band series (optional, needs the Oct bands above):** add `OCT_SERIES=1` as well to keep every band reading of each loud
    pass (about four a second while the sound is loud enough to read bands, up to the pass's maximum length), not just the two
    peak ones, so the spectrum can be followed through the pass. About 3 KB per pass. Run `oct_band_series.sql` in Supabase first
    (mhnp-db-open), or the series is dropped on upload. Meant for a research meter, not the whole network.
