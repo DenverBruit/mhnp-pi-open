@@ -51,6 +51,10 @@ Environment (systemd unit or .env next to this file)
                                    pass peaked in dBA and of the one where it peaked in dBC (bands_at_max_dba, bands_at_max_dbc;
                                    oct_bands.sql must be run in Supabase first, or the bands are dropped on upload). Ignored on a
                                    legacy sensor. Band levels get no dBA/dBC calibration offset: check them against a reference first.
+    OCT_SERIES                     default 0 (off). Needs OCT_BANDS=1. Also keep EVERY band reading of each pass (one per quarter second
+                                   while the sound is loud enough to read bands), not just the two peak ones, so the spectrum can be
+                                   followed through the pass (bands_series, stored in noise_pass_series; oct_band_series.sql must be
+                                   run in Supabase first, or the series is dropped on upload). About 3 KB per pass.
     PASS_FLOOR_DBA / PASS_FLOOR_DBC   default 75 / 85: a pass is logged once dBA or dBC reaches this. Same rules as events otherwise
                                    (EPISODE_* settings: one record per sound, a new record when a second vehicle comes along).
     EVENT_BASELINE_SECONDS         default 10: each event also records the median dBA and dBC of the quiet seconds just before it
@@ -178,6 +182,7 @@ MINUTE_KEEP_SYNCED_DAYS = 7    # uploaded minute rows kept on the Pi this long
 MINUTE_KEEP_UNSYNCED_DAYS = 30 # rows that never uploaded are dropped after this long (the SD card is not an archive)
 PASS_LOG = os.getenv("PASS_LOG", "1").strip().lower() not in ("0", "false", "no", "off")
 OCT_BANDS = os.getenv("OCT_BANDS", "0").strip().lower() in ("1", "true", "yes", "on")
+OCT_SERIES = os.getenv("OCT_SERIES", "0").strip().lower() in ("1", "true", "yes", "on")   # also needs OCT_BANDS
 PASS_FLOOR_DBA = float(os.getenv("PASS_FLOOR_DBA", 75.0))
 PASS_FLOOR_DBC = float(os.getenv("PASS_FLOOR_DBC", 85.0))
 PASS_UPLOAD_SECONDS = MINUTE_UPLOAD_SECONDS
@@ -785,15 +790,30 @@ class PassTracker:
         self.recent = deque(maxlen=max(1, int(baseline_seconds)))
         self.baseline_min, self.baseline_max_age = baseline_min, baseline_max_age
         self.active = False
+        self.series = []                                  # Oct band readings of the open pass (OCT_SERIES), else empty
+        self.series_max = int(max_seconds * 4) + 8        # a pass is at most max_seconds long: four readings a second, plus slack
 
     def reset(self) -> None:
         """Forget everything (used while the clock isn't set, so no row carries a wrong time)."""
         self.active = False
+        self.series = []
         self.recent.clear()
 
-    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None):
+    def _series_add(self, epoch, readings) -> None:
+        """OCT_SERIES: keep this second's band readings, each as [quarter-seconds since the pass started, 27 levels]. readings is
+        a list of (sample number 0-3, 27 levels). Stops quietly at series_max readings."""
+        if not OCT_SERIES or not readings:
+            return
+        base = int(round(epoch - self.start_epoch)) * 4
+        for i, levels in readings:
+            if len(self.series) >= self.series_max:
+                break
+            self.series.append([base + i] + list(levels))
+
+    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None, readings=None):
         """pa: the second's reading with the highest dBA, as (dBA, dBC); pc: its reading with the highest dBC; zmax: the
-        second's highest dBZ reading (or None); bands_a / bands_c: the Oct's 27 band levels read with pa / pc (or None)."""
+        second's highest dBZ reading (or None); bands_a / bands_c: the Oct's 27 band levels read with pa / pc (or None); readings:
+        every band reading of this second (for OCT_SERIES)."""
         dba, dbc = pa[0], pc[1]
         recent = [(a, c) for e, a, c in self.recent if epoch - e <= self.baseline_max_age]
         if len(recent) >= self.baseline_min:
@@ -809,6 +829,8 @@ class PassTracker:
         self.is_event = cls is not None
         self.energy_a = self.energy_c = 0.0
         self.max_z, self.energy_z, self.z_missing = zmax, 0.0, False   # dBZ (research only; never decides the pass)
+        self.series = []
+        self._series_add(epoch, readings)
         self.quiet, self.windows = 0, 1
         self.peak_level = self.valley_level = max(dba, dbc)
 
@@ -831,10 +853,14 @@ class PassTracker:
             row["bands_at_max_dba"] = list(self.bands_a)
         if self.bands_c is not None:
             row["bands_at_max_dbc"] = list(self.bands_c)
+        # OCT_SERIES: every band reading of the pass, in order (stored apart from the pass, in noise_pass_series)
+        if self.series:
+            row["bands_series"] = self.series
         # dBZ sound exposure only when every second of the pass had a dBZ reading (otherwise it would undercount)
         if self.energy_z > 0 and not self.z_missing:
             row["lze"] = round(10 * math.log10(self.energy_z), 2)
         self.active = False
+        self.series = []
         return row
 
     def update(self, epoch, samples, event_cls, leq=None, zs=None, bands=None):
@@ -849,6 +875,8 @@ class PassTracker:
         pa, pc = samples[ia], samples[ic]
         ba = bands[ia] if bands and len(bands) == len(samples) else None
         bc = bands[ic] if bands and len(bands) == len(samples) else None
+        readings = ([(i, b) for i, b in enumerate(bands) if b is not None] if OCT_SERIES and bands and len(bands) == len(samples)
+                    else None)
         dba, dbc = pa[0], pc[1]
         zmax = max(zs) if zs else None
         loud = pass_level(dba, dbc)
@@ -858,7 +886,7 @@ class PassTracker:
             closed.append(self._close("max_length"))
         if not self.active:
             if loud:
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings)
             else:
                 self.recent.append((epoch, dba, dbc))
         else:
@@ -866,8 +894,9 @@ class PassTracker:
             self.last_epoch = epoch
             if loud and self.peak_level - self.valley_level >= self.drop_db and level - self.valley_level >= self.rise_db:
                 closed.append(self._close("split"))
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings)
             else:
+                self._series_add(epoch, readings)
                 if loud or pass_level(dba, dbc, self.hysteresis_db):
                     self.quiet = 0
                     self.windows += 1

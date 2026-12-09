@@ -106,6 +106,10 @@ its device token and its `.env`. A copied card would share all of those with the
    8 kHz, unweighted) at the reading where the pass peaked in dBA and at the one where it peaked in dBC. Run `oct_bands.sql`
    in Supabase first (from the mhnp-db-open repo), and do the by-hand register check in that repo's notes before turning it on. On a
    legacy sensor the setting does nothing. The log says "Oct band recording on" at each start.
+   **Oct band series (optional, needs `OCT_BANDS=1`):** add `OCT_SERIES=1` as well to keep every band reading of each loud
+   pass (about four a second while the sound is loud enough to read bands, up to the pass's maximum length), not just the two
+   peak ones, so the spectrum can be followed through the pass. About 3 KB per pass. Run `oct_band_series.sql` in Supabase first
+   (mhnp-db-open), or the series is dropped on upload. Meant for a research meter, not the whole network.
 3. **Raspberry Pi Connect.** If Imager didn't set it up, on the Pi run `rpi-connect on` and `rpi-connect signin` (Raspberry
    Pi OS Lite already includes the Lite version of Connect; don't install the full `rpi-connect` on it). Then run
    `sudo loginctl enable-linger mhnp` (`setup.sh` does this too). Without it Connect only starts after someone logs in at
