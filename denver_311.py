@@ -34,7 +34,7 @@ Environment (all optional)
     REPORT_DIR              where screenshots go (default static/reports)
 
 Try it without filing anything:
-    python denver_311.py --address "3550 Federal Blvd, Denver, CO 80211" --corridor "Federal Blvd" --segment "W 32nd Ave to W 38th Ave"
+    python denver_311.py --address "1250 Federal Blvd, Denver, CO 80211" --corridor "Federal Blvd" --segment "W 32nd Ave to W 38th Ave"
 (review mode is the default: it fills in every page and stops before Submit Case)
 
 Form steps (Oct 2026): guest -> "Police: Non-emergency" -> Next -> "I agree, Continue" on the 9-1-1 notice ->
@@ -120,7 +120,7 @@ def _norm(text: str) -> list[str]:
 def block_location(address: str, override: str | None = None):
     """(form_address, description) for the report: the hundred block of `address`, never the exact house.
 
-    "3550 Federal Blvd, Denver, CO 80211" -> ("3500 Federal Blvd, Denver, CO 80211", "3500 block of Federal Blvd").
+    "1250 Federal Blvd, Denver, CO 80211" -> ("1200 Federal Blvd, Denver, CO 80211", "1200 block of Federal Blvd").
     `override` (a station's own report location, e.g. "W 32nd Ave & Federal Blvd") is used as given.
     Returns (None, None) when there is no usable address."""
     if override and override.strip():
