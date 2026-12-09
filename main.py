@@ -52,10 +52,12 @@ Environment (systemd unit or .env next to this file)
                                    (20 Hz to 8 kHz, unweighted dB SPL) of the reading where each pass peaked in dBA and of the one where it peaked in dBC (bands_at_max_dba, bands_at_max_dbc;
                                    oct_bands.sql must be run in Supabase first, or the bands are dropped on upload). Ignored on a
                                    legacy sensor. Band levels get no dBA/dBC calibration offset: check them against a reference first.
-    OCT_SERIES                     default 0 (off). Needs OCT_BANDS on (the default). Also keep EVERY band reading of each pass (one per quarter second
-                                   while the sound is loud enough to read bands), not just the two peak ones, so the spectrum can be
-                                   followed through the pass (bands_series, stored in noise_pass_series; oct_band_series.sql must be
-                                   run in Supabase first, or the series is dropped on upload). About 3 KB per pass.
+    OCT_SERIES                     default 0 (off). Needs OCT_BANDS on (the default). Also keep EVERY band reading of each pass that counts as an
+                                   EVENT (one per quarter second while the sound is loud enough to read bands), not just the two peak ones,
+                                   so the spectrum can be followed through the pass (bands_series, stored in noise_pass_series;
+                                   oct_band_series.sql must be run in Supabase first, or the series is dropped on upload). About 3 KB
+                                   per event. Passes that are not events keep their two peak band sets only. Set OCT_SERIES=all to keep
+                                   the series of every pass (about 3 KB each, and most passes are not events: it can fill the database).
     PASS_FLOOR_DBA / PASS_FLOOR_DBC   default 75 / 85: a pass is logged once dBA or dBC reaches this. Same rules as events otherwise
                                    (EPISODE_* settings: one record per sound, a new record when a second vehicle comes along).
     EVENT_BASELINE_SECONDS         default 10: each event also records the median dBA and dBC of the quiet seconds just before it
@@ -183,7 +185,9 @@ MINUTE_KEEP_SYNCED_DAYS = 7    # uploaded minute rows kept on the Pi this long
 MINUTE_KEEP_UNSYNCED_DAYS = 30 # rows that never uploaded are dropped after this long (the SD card is not an archive)
 PASS_LOG = os.getenv("PASS_LOG", "1").strip().lower() not in ("0", "false", "no", "off")
 OCT_BANDS = os.getenv("OCT_BANDS", "1").strip().lower() in ("1", "true", "yes", "on")   # on by default: acts only on an Oct sensor
-OCT_SERIES = os.getenv("OCT_SERIES", "0").strip().lower() in ("1", "true", "yes", "on")   # also needs OCT_BANDS
+_OCT_SERIES_RAW = os.getenv("OCT_SERIES", "0").strip().lower()
+OCT_SERIES = _OCT_SERIES_RAW in ("1", "true", "yes", "on", "all")   # also needs OCT_BANDS
+OCT_SERIES_ALL = _OCT_SERIES_RAW == "all"                           # "all": keep the series of every pass, not only events
 PASS_FLOOR_DBA = float(os.getenv("PASS_FLOOR_DBA", 75.0))
 PASS_FLOOR_DBC = float(os.getenv("PASS_FLOOR_DBC", 85.0))
 PASS_UPLOAD_SECONDS = MINUTE_UPLOAD_SECONDS
@@ -855,8 +859,9 @@ class PassTracker:
             row["bands_at_max_dba"] = list(self.bands_a)
         if self.bands_c is not None:
             row["bands_at_max_dbc"] = list(self.bands_c)
-        # OCT_SERIES: every band reading of the pass, in order (stored apart from the pass, in noise_pass_series)
-        if self.series:
+        # OCT_SERIES: every band reading of the pass, in order (stored apart from the pass, in noise_pass_series), for events only
+        # unless OCT_SERIES=all: most passes are not events, and a series on each of them is most of the storage
+        if self.series and (self.is_event or OCT_SERIES_ALL):
             row["bands_series"] = self.series
         # dBZ sound exposure only when every second of the pass had a dBZ reading (otherwise it would undercount)
         if self.energy_z > 0 and not self.z_missing:

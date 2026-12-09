@@ -108,9 +108,11 @@ its device token and its `.env`. A copied card would share all of those with the
    (from the mhnp-db-open repo), or the bands are dropped on upload, and do the by-hand register check in that repo's notes. The log
    says "Oct band recording on" at each start. The meter also reports the sensor model and what it records to the database
    (`devices.sensor_model`, `devices.bands_mode`; run `devices_sensor_model.sql`).
-   **Oct band series (optional, needs the Oct bands above):** add `OCT_SERIES=1` as well to keep every band reading of each loud
-   pass (about four a second while the sound is loud enough to read bands, up to the pass's maximum length), not just the two
-   peak ones, so the spectrum can be followed through the pass. About 3 KB per pass. Run `oct_band_series.sql` in Supabase first
+   **Oct band series (optional, needs the Oct bands above):** add `OCT_SERIES=1` as well to keep every band reading of each pass
+   that counts as an event (about four a second while the sound is loud enough to read bands, up to the pass's maximum length),
+   not just the two peak ones, so the spectrum can be followed through the pass. About 3 KB per event; passes that are not events
+   keep their two peak band sets only, because most passes are not events and a series on each would be most of the storage.
+   `OCT_SERIES=all` keeps the series of every pass instead. Run `oct_band_series.sql` in Supabase first
    (mhnp-db-open), or the series is dropped on upload. Meant for a research meter, not the whole network.
 3. **Raspberry Pi Connect.** If Imager didn't set it up, on the Pi run `rpi-connect on` and `rpi-connect signin` (Raspberry
    Pi OS Lite already includes the Lite version of Connect; don't install the full `rpi-connect` on it). Then run
