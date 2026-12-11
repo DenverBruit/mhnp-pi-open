@@ -66,6 +66,10 @@ Environment (systemd unit or .env next to this file)
     ALERT_COOLDOWN_SECONDS         default 5 (cooldown mode only)
     HEARTBEAT_SECONDS              default 15: how often a routine reading is sent while it is quiet (events are sent as soon as they end).
                                    Each upload is one request that counts toward the database's egress, so this is the biggest dial.
+    LOCAL_FEED_PORT                default 0 (off). e.g. 8080: serve a live feed and the spotter page over the home network
+                                   (local_feed.py), so a person spotting beside the meter sees events the moment they close
+                                   instead of 15+ seconds later through the database. Read-only; stores and uploads nothing;
+                                   answers private-network addresses only. Open http://<this Pi's address>:<port>/ on a phone.
     REPORT_POLL_SECONDS            default 30 (minimum 5): how often this Pi looks for a queued 311 report. A report waits at most this long.
     DEVICE_RECHECK_SECONDS         default 600 (minimum 15): how often an assigned Pi re-reads its station assignment from the database.
                                    A Pi with no station assigned still looks every 15 s. Restart the service to pick up a change at once.
@@ -178,6 +182,7 @@ EPISODE_MAX_SECONDS = float(os.getenv("EPISODE_MAX_SECONDS", 30))
 EVENT_BASELINE_SECONDS = max(3, int(float(os.getenv("EVENT_BASELINE_SECONDS", 10))))
 EVENT_BASELINE_MIN = max(3, EVENT_BASELINE_SECONDS // 2)   # fewer quiet seconds than this (e.g. right after another event): no baseline
 EVENT_BASELINE_MAX_AGE = 60.0                              # quiet seconds older than this don't count
+LOCAL_FEED_PORT = max(0, min(65535, int(float(os.getenv("LOCAL_FEED_PORT", 0) or 0))))   # 0 = off
 MINUTE_SUMMARIES = os.getenv("MINUTE_SUMMARIES", "1").strip().lower() not in ("0", "false", "no", "off")
 MINUTE_UPLOAD_SECONDS = max(60, int(float(os.getenv("MINUTE_UPLOAD_SECONDS", 300))))
 MINUTE_BATCH_MAX = 60          # minute rows per upload request
@@ -1124,6 +1129,7 @@ def make_event_gate():
 
 
 event_gate = None  # set by sensor_loop; flushed on shutdown
+local_feed = None  # set in main() when LOCAL_FEED_PORT is on: what the person spotting beside the meter sees (local_feed.py)
 
 
 # =============================================================================
@@ -2297,6 +2303,8 @@ def enqueue_event(event: dict) -> None:
                  event.get("reason", "?"), event.get("duration", 0), event["dba"], event["dbc"], event["cls"], event.get("windows", 0))
     # Save the event first, before the (slow) siren check. A backlog in that check can then cost an event its label, never the
     # event: a row still without a label is uploaded as an ordinary event by resync_offline_records after RESYNC_MIN_AGE_SECONDS.
+    if local_feed is not None:   # the spotter beside the meter sees it now, not after the upload
+        local_feed.add_event(event["ts"], event["dba"], event["dbc"], event["cls"], event.get("duration"))
     event["row_id"] = log_exceedance(event["ts"], event["dba"], event["dbc"], False, event["cls"], None, None,
                                      clock_ok=event.get("clock_ok", True), mono=event.get("mono"),
                                      base_dba=event.get("base_dba"), base_dbc=event.get("base_dbc"),
@@ -2596,6 +2604,8 @@ def sensor_loop() -> None:
         now = utc_now()
         ts = iso_utc(now)
         state.latest = {"dBA": peak_dba, "dBC": peak_dbc, "timestamp": ts}
+        if local_feed is not None:
+            local_feed.set_reading(ts, peak_dba, peak_dbc, event_class)
 
         if MINUTE_SUMMARIES:
             if synced:
@@ -2617,6 +2627,12 @@ def sensor_loop() -> None:
             event["clock_ok"] = synced
             event["mono"] = event["epoch"] - event_offset
             enqueue_event(event)
+        if local_feed is not None:
+            tr = getattr(gate, "tracker", None)   # the episode tracker (absent in cooldown mode: no "in progress", closed events only)
+            if tr is not None and tr.active and tr.best is not None:
+                local_feed.set_open(tr.start_epoch, tr.best["cls"], tr.best["dba"], tr.best["dbc"])
+            else:
+                local_feed.set_open(None)
         if heartbeat and synced:  # routine readings are expendable: skip them until the clock is right
             enqueue_push(dba=peak_dba, dbc=peak_dbc, ts=ts, is_siren=False, event_class=None)
 
@@ -2751,6 +2767,8 @@ def exceedance_worker() -> None:
                 except Exception:
                     log.exception("Siren classification failed")
 
+            if is_siren and local_feed is not None:
+                local_feed.mark_siren(event["ts"])
             clock_ok = event.get("clock_ok", True)
             row_id = event.get("row_id")      # saved when the event closed (enqueue_event); this adds the siren check to that row
             if row_id:
@@ -2828,6 +2846,15 @@ def main() -> None:
     start_thread(service_watchdog, "watchdog")  # first, so a slow start-up is not mistaken for a hang
     init_db()
     init_siren_detector()
+    if LOCAL_FEED_PORT:
+        try:
+            import local_feed as lf
+            global local_feed
+            feed = lf.LocalFeed()
+            if lf.start(feed, LOCAL_FEED_PORT, lambda: state.station_id, BASE_DIR / "spotter.html"):
+                local_feed = feed
+        except Exception:
+            log.exception("Local feed could not start; the meter carries on without it")
 
     state.sensor_beat = time.monotonic()  # start-up time (the audio model load) doesn't count as the sensor loop being stuck
     start_thread(push_worker, "push")

@@ -188,6 +188,21 @@ I2C sensor, so until the PCB sensor is connected the monitor just keeps looking 
 
 ---
 
+## Spotting beside the meter: the local feed
+
+A person spotting vehicles by eye needs to see events as they happen. Through the database an event only shows up 15+ seconds
+late (it is sent after it ends, uploaded, then the spotter page polls for it). With the local feed the meter serves the same
+numbers over the home network:
+
+1. On the meter, add `LOCAL_FEED_PORT=8080` to `.env` and restart (`bash update.sh` pulls this code and restarts the service).
+2. On a phone on the same Wi-Fi, open `http://<the meter's address>:8080/`. That is the Spotter page. The live card says
+   "Direct from the meter", shows the event in progress, and each event's card appears about 3 seconds after the sound ends.
+3. If the feed drops, the page falls back to the database by itself and says so.
+
+It is off unless `LOCAL_FEED_PORT` is set. It is read-only, stores and uploads nothing, answers only private-network addresses
+(a port forwarded to the internet by mistake still shows nothing), and has no login because it shows the same numbers the public
+site shows. `spotter.html` here is a copy of the website's page; a test in the private site-tests repo fails if they differ.
+
 ## The 311 filer Pi (`mhnp-311`)
 
 Filing a 311 report means running a full Chromium browser, which a Pi Zero 2 meter can't do safely next to the sound model.
