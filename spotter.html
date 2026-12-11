@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1a1a1a">
+<title>Spotter | Mile High Noise Project</title>
+<style>
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: #1a1a1a; color: #f1f1f1; font: 18px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+           padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    h2 { margin: 0 0 8px; font-size: 1.1rem; }
+    .lead { margin: 0 0 10px; color: #c9c9c9; font-size: 1rem; }
+    details.how { margin: 0 0 12px; } details.how summary { cursor: pointer; color: #00e676; font-weight: 700; min-height: 32px; padding: 4px 0; }
+    .bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin-bottom: 14px; }
+    label { display: block; font-size: 0.95rem; color: #c9c9c9; margin-bottom: 4px; }
+    input { font: inherit; color: #fff; background: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 8px; padding: 10px 12px; min-height: 48px; width: 12rem; }
+    .clock { font-variant-numeric: tabular-nums; color: #c9c9c9; font-size: 0.95rem; padding-bottom: 12px; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #00e676; outline-offset: 2px; }
+    #toast { min-height: 1.6em; margin: 0 0 10px; color: #00e676; font-weight: 700; }
+    .muted { color: #c9c9c9; font-size: 0.95rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+    .actions button { font: inherit; font-weight: 700; min-height: 48px; padding: 10px 16px; color: #fff; background: #333; border: 1px solid #6a6a6a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+    .actions .primary { background: #00e676; color: #000; border-color: #00e676; }
+    .live { background: #222; border: 2px solid #4a4a4a; border-radius: 12px; padding: 10px 14px 12px; margin: 0 0 14px; }
+    .live.A { border-color: #ffb74d; } .live.A_LF { border-color: #ef5350; } .live.LF { border-color: #29b6f6; }
+    .live-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 0.95rem; color: #c9c9c9; }
+    .source { font-size: 0.95rem; font-weight: 700; margin-top: 2px; } .source.direct { color: #00e676; } .source.lag { color: #ffcc80; }
+    .live-head .age.warn { color: #ffcc80; } .live-head .age.bad { color: #ff8a80; }
+    .nums { display: flex; gap: 8px 22px; margin: 4px 0 2px; }
+    .num { display: flex; flex-direction: column; min-width: 0; }
+    .num .n { font-size: 2.1rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .num .u { font-size: 0.95rem; color: #c9c9c9; }
+    .verdict { font-weight: 700; font-size: 1.02rem; min-height: 1.4em; color: #c9c9c9; }
+    .verdict.A { color: #ffcc80; } .verdict.A_LF { color: #ff8a80; } .verdict.LF { color: #81d4fa; }
+    .rule { font-size: 0.95rem; color: #c9c9c9; margin-top: 2px; }
+    .note { font-size: 0.95rem; color: #ffcc80; margin: 4px 0 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    textarea { width: 100%; min-height: 8rem; font: 0.85rem/1.4 ui-monospace, Menlo, Consolas, monospace; color: #fff; background: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 8px; padding: 10px; }
+    .card { background: #222; border: 2px solid #4a4a4a; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+    .card.done { border-color: #00e676; }
+    .card h3 { margin: 0 0 8px; font-size: 1rem; font-variant-numeric: tabular-nums; }
+    .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+    .choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .choices button { font: inherit; font-size: 0.95rem; font-weight: 700; line-height: 1.2; min-height: 52px; padding: 6px; color: #fff; background: #2c2c2c; border: 2px solid #5a5a5a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+    .choices button[aria-pressed="true"] { background: #00e676; border-color: #00e676; color: #000; }
+    .rev { display: flex; gap: 10px; align-items: center; min-height: 44px; margin: 0; color: #f1f1f1; }
+    .rev input { width: 26px; height: 26px; min-height: 0; padding: 0; }
+    #log { margin: 0 0 8px; }
+    .trucks { position: sticky; bottom: 0; z-index: 5; margin: 0 -4px 14px; padding: 8px 4px calc(6px + env(safe-area-inset-bottom)); background: #1a1a1a; border-top: 2px solid #4a4a4a; }
+    .trucks-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+    .trucks h2 { margin: 0 0 2px; font-size: 1rem; }
+    .trucks .muted { margin: 0 0 6px; font-size: 0.9rem; }
+    .trucks .choices { margin: 0; gap: 6px; }
+    .trucks .choices button { font-size: 0.9rem; }
+    .choices button:disabled { opacity: 0.45; cursor: default; }
+    .tap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; background: #1f2a33; border: 2px solid #3a4a58; border-radius: 12px; padding: 6px 12px; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+    .tap strong { flex: 1 1 12rem; font-size: 1rem; }
+    .tap .rev { font-size: 0.95rem; }
+    .tap button { font: inherit; font-size: 0.95rem; min-height: 44px; padding: 6px 12px; color: #fff; background: #333; border: 1px solid #6a6a6a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+    /* small screens: these come last on purpose, so they override the rules above */
+    @media (max-width: 360px) { .live { padding: 8px 12px 10px; } .live-head { gap: 2px 8px; } .choices button { font-size: 0.9rem; } }
+    @media (max-height: 700px) { .num .n { font-size: 1.8rem; } .bar { margin-bottom: 8px; } .live { margin-bottom: 10px; } }
+</style>
+</head>
+<body>
+<main>
+    <h1>Spotter</h1>
+    <details class="how"><summary>How this works</summary>
+        <p class="lead">Sit or stand where you can see the road by the sensor and press <strong>Start session</strong>. Each time the monitor flags a loud sound, a card appears in the log. Say what it was and how the exhaust sounded.</p>
+        <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). If you are not sure which vehicle it was, choose <strong>Can&rsquo;t tell</strong>. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
+        <p class="lead">For buses and other large commercial vehicles, tap the matching button at the bottom of the screen as one passes the sensor, whether or not the monitor flags it. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
+        <p class="lead">An event is 85 or more dBA, or dBC more than 15 dB above dBA with 85 or more on either.</p>
+    </details>
+
+    <div class="bar">
+        <div>
+            <label for="station">Sensor you are next to</label>
+            <input id="station" type="text" value="meter-01" list="stations" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <datalist id="stations"></datalist>
+        </div>
+        <div class="clock" id="clock" aria-label="Phone clock in Denver time"></div>
+    </div>
+
+    <section class="live" id="live" aria-label="Live reading from the sensor">
+        <div class="live-head"><span>Sensor <strong id="live-station">meter-01</strong></span><span class="age" id="live-age">connecting&hellip;</span></div>
+        <div class="source" id="live-source" hidden></div>
+        <div class="nums">
+            <div class="num"><span class="n" id="live-dba">&ndash;</span><span class="u">dBA</span></div>
+            <div class="num"><span class="n" id="live-dbc">&ndash;</span><span class="u">dBC</span></div>
+            <div class="num"><span class="n" id="live-delta">&ndash;</span><span class="u">dBC &minus; dBA</span></div>
+        </div>
+        <div class="verdict" id="live-verdict"></div>
+        <div class="rule" id="live-rule"></div>
+        <p class="note" id="live-note" hidden></p>
+    </section>
+
+    <div class="actions"><button type="button" id="session" class="primary">Start session</button></div>
+    <p id="toast" role="status" aria-live="polite"></p>
+
+
+    <h2>Session log <span class="muted" id="total"></span></h2>
+    <p class="muted" id="empty">Press Start session to begin.</p>
+    <div id="log"></div>
+    <div class="sr-only" id="announce" aria-live="polite"></div>
+    <p class="muted" id="awake"></p>
+
+    <section class="trucks" aria-labelledby="trucks-title">
+        <div class="trucks-head"><h2 id="trucks-title">Large commercial vehicle passing?</h2> <span class="muted" id="tap-total"></span></div>
+        <p class="muted" id="tap-hint">Start a session, then tap as it passes the sensor.</p>
+        <div class="choices three" id="truck-buttons">
+            <button type="button" data-truck="bus" disabled>Bus</button>
+            <button type="button" data-truck="semi" disabled>Semi</button>
+            <button type="button" data-truck="dump_truck" disabled>Dump truck</button>
+            <button type="button" data-truck="small_truck" disabled>Smaller work truck</button>
+            <button type="button" data-truck="garbage_truck" disabled>Garbage truck</button>
+            <button type="button" data-truck="large_truck" disabled>Large truck, not a semi</button>
+        </div>
+    </section>
+
+    <div class="actions">
+        <button type="button" id="copy" class="primary">Copy CSV</button>
+        <button type="button" id="download">Download CSV</button>
+        <button type="button" id="clear">Clear all</button>
+    </div>
+    <textarea id="csvbox" readonly hidden aria-label="CSV to copy by hand"></textarea>
+</main>
+
+<script>
+    const KINDS = { motorcycle: 'Motorcycle', car: 'Car, SUV or pickup', truck_bus: 'Large commercial vehicle', other: 'Other sound' };
+    const EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock', unsure: 'Can\u2019t tell' };
+    const TRUCKS = { bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi' };   // box, delivery, utility
+    const DOUBLE_TAP_MS = 2000;
+    const SESSION_KEY = 'spotter-session-v2', STATION_KEY = 'spotter-station-v1', GUARD_MS = 400;
+    let session = { start: null, end: null, station: '', rows: [], taps: [] };   // rows: events the monitor flagged; taps: trucks and buses seen
+    let movedAt = 0;                                                    // when a new card last pushed the others down
+
+    // ---- the live feed from the sensor: the same public, read-only data the website shows ----
+    const SUPABASE_URL = 'https://canlnrismlirrnfqpqmv.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_kmsN-gDTrMOuhLIBPOMEdA_pi-LqN3p';              // the public key the website itself uses
+    const RULE = { limitDba: 85, deltaDb: 15, floorDb: 85 };                            // keep in step with the monitor (main.py) and the website
+    const FEED = { pollMs: 4000, staleAfterS: 30, offlineAfterS: 90, overlapS: 60, lookbackH: 24, firstLoadMin: 5 };
+    const CLASS_LABEL = { A: 'Intense roar (85+ dBA)', A_LF: 'Intense roar + intense rumble', LF: 'Intense rumble only' };
+    const CLASS_SHORT = { A: 'intense roar', A_LF: 'intense roar + intense rumble', LF: 'intense rumble only' };
+    const feed = { events: [], latest: null, everOk: false, lastOkMs: 0, error: null, busy: false, timer: null, gen: 0, seen: new Set(), firstLoad: true };
+    // When this page is opened from the meter itself (http://<meter>:<port>/, home network), the meter's own /live feed gives
+    // readings every second and each event the moment it closes. The database path (above) is the fallback and the only path
+    // on the website, which is https and cannot call a meter on the home network.
+    const LOCAL_CAPABLE = location.protocol === 'http:';
+    const LOCAL = { pollMs: 1000, okWithinMs: 5000, timer: null, busy: false, lastOkMs: 0, error: null, open: null, stationSet: false };
+    const localHealthy = () => LOCAL_CAPABLE && Date.now() - LOCAL.lastOkMs < LOCAL.okWithinMs;
+
+    // the monitor's own rule (main.py classify_event), so the page can say what it would count
+    function classify(dba, dbc) {
+        const over = dba >= RULE.limitDba;
+        const lf = dbc != null && (dbc - dba) > RULE.deltaDb && Math.max(dba, dbc) >= RULE.floorDb;
+        return over && lf ? 'A_LF' : over ? 'A' : lf ? 'LF' : null;
+    }
+
+    const el = id => document.getElementById(id);
+    const denver = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'America/Denver' });          // 2026-10-03 13:22:14
+    const clean = s => String(s).replace(/[",\r\n]+/g, ' ').trim();
+
+    function load() {
+        try { const x = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); if (x && Array.isArray(x.rows)) session = x; if (!Array.isArray(session.taps)) session.taps = []; } catch (e) { /* start fresh */ }
+        try { const v = session.start && !session.end ? session.station : localStorage.getItem(STATION_KEY); if (v) el('station').value = v; } catch (e) { /* storage blocked: keep going in memory */ }
+    }
+    function save() { try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (e) { toast('This phone is not saving. Download the CSV before leaving the page.'); } }
+    function toast(msg) { el('toast').textContent = msg; }
+    const running = () => session.start !== null && session.end === null;
+    const evText = ev => `${ev.dba.toFixed(1)} dBA / ${ev.dbc.toFixed(1)} dBC`;
+
+    function choiceRow(row, field, options, extra) {
+        const box = document.createElement('div'); box.className = 'choices' + (extra || ''); box.setAttribute('role', 'group');
+        Object.keys(options).forEach(key => {
+            const b = document.createElement('button'); b.type = 'button'; b.textContent = options[key]; b.dataset.value = key;
+            b.setAttribute('aria-pressed', String(row[field] === key));
+            b.addEventListener('click', () => {
+                if (Date.now() - movedAt < GUARD_MS) return;                // the cards just moved: don't answer the wrong one
+                row[field] = row[field] === key ? '' : key;
+                box.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(row[field] === o.dataset.value)));
+                box.parentElement.classList.toggle('done', Boolean(row.kind && row.exhaust));
+                save(); count();
+                if (navigator.vibrate) navigator.vibrate(25);
+                keepAwake();
+            });
+            box.appendChild(b);
+        });
+        return box;
+    }
+    // one list for cards and taps, newest first by the time of the vehicle (a card arrives seconds after its sound)
+    function insertByTime(node, ms) {
+        node.dataset.ms = String(ms);
+        const log = el('log'), next = Array.from(log.children).find(c => Number(c.dataset.ms) <= ms);
+        log.insertBefore(node, next || null);
+    }
+    const cardTitle = row => `${denver(row.ms).slice(11)} \u00b7 ${evText(row)} \u00b7 ${row.siren ? 'siren (not counted)' : CLASS_SHORT[row.cls] || row.cls}`;
+    function addCard(row) {
+        const card = document.createElement('div'); card.className = 'card' + (row.kind && row.exhaust ? ' done' : '');
+        const h = document.createElement('h3');
+        h.textContent = cardTitle(row);
+        card.appendChild(h);
+        card.appendChild(choiceRow(row, 'kind', KINDS));
+        card.appendChild(choiceRow(row, 'exhaust', EXHAUST, ' three'));
+        const label = document.createElement('label'); label.className = 'rev';
+        const box = document.createElement('input'); box.type = 'checkbox'; box.checked = row.rev === true;
+        box.addEventListener('change', () => { row.rev = box.checked; save(); });
+        label.appendChild(box); label.appendChild(document.createTextNode('Was revving or flooring it'));
+        card.appendChild(label);
+        insertByTime(card, row.ms); movedAt = Date.now();
+    }
+    // trucks and buses, logged by eye as they pass: only the time is kept here; readings are matched to it later
+    function addTap(tap) {
+        const line = document.createElement('div'); line.className = 'tap';
+        const what = document.createElement('strong'); what.textContent = `${denver(tap.ms).slice(11)} \u00b7 ${TRUCKS[tap.kind] || tap.kind}`;
+        const label = document.createElement('label'); label.className = 'rev';
+        const box = document.createElement('input'); box.type = 'checkbox'; box.checked = tap.others === true;
+        box.addEventListener('change', () => { tap.others = box.checked; save(); });
+        label.appendChild(box); label.appendChild(document.createTextNode('Others close by'));
+        const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Remove';
+        del.setAttribute('aria-label', `Remove ${what.textContent}`);
+        del.addEventListener('click', () => { session.taps.splice(session.taps.indexOf(tap), 1); line.remove(); save(); count(); });
+        line.append(what, label, del); insertByTime(line, tap.ms);
+    }
+    function logTruck(kind) {
+        if (!running()) return;
+        const ms = Date.now(), last = session.taps[session.taps.length - 1];
+        if (last && last.kind === kind && ms - last.ms < DOUBLE_TAP_MS) return;     // a double tap, not a second vehicle
+        const tap = { ms, kind, others: false }; session.taps.push(tap);
+        addTap(tap); save(); count(); toast(`Logged ${TRUCKS[kind].toLowerCase()} at ${denver(ms).slice(11)}`);
+        if (navigator.vibrate) navigator.vibrate(25);
+        keepAwake();
+    }
+
+    // add any flagged event from this session that has no card yet
+    function takeEvents() {
+        if (session.start === null) return;
+        const have = new Set(session.rows.map(r => r.ms)), added = [];
+        for (const ev of feed.events) {
+            if (have.has(ev.ms) || ev.ms < session.start || (session.end !== null && ev.ms > session.end)) continue;
+            const row = { ts: ev.ts, ms: ev.ms, dba: ev.dba, dbc: ev.dbc, cls: ev.cls, siren: ev.siren, kind: '', exhaust: '', rev: false };
+            session.rows.push(row); added.push(row); addCard(row);
+        }
+        if (added.length) { save(); if (navigator.vibrate) navigator.vibrate(60); }
+    }
+    function count() {
+        const n = session.rows.length, done = session.rows.filter(r => r.kind && r.exhaust).length;
+        el('total').textContent = n ? `(${done} of ${n} answered)` : '';
+        el('empty').hidden = n > 0;
+        el('empty').textContent = session.start === null ? 'Press Start session to begin.' : running() ? 'Waiting for a flagged event.' : 'No events were flagged.';
+        el('session').textContent = running() ? 'End session' : session.start === null ? 'Start session' : 'Session ended';
+        el('session').disabled = session.start !== null && !running();
+        el('station').disabled = running();
+        el('tap-total').textContent = session.taps.length ? `(${session.taps.length} logged)` : '';
+        el('tap-hint').hidden = running();                              // the buttons say it all while a session runs; keep the pinned bar short
+        el('tap-hint').textContent = session.start === null ? 'Start a session, then tap as it passes the sensor.' : 'Session ended.';
+        document.querySelectorAll('#truck-buttons button').forEach(b => { b.disabled = !running(); });
+    }
+    function render() { takeEvents(); count(); renderLive(); }
+
+    function setNote(text) { const n = el('live-note'); n.hidden = !text; n.textContent = text || ''; }
+    function renderLive() {
+        const station = currentStation(), L = feed.latest, age = el('live-age'), card = el('live');
+        el('live-station').textContent = station || '(none)';
+        el('live-rule').textContent = `Event: ${RULE.limitDba}+ dBA, or dBC over dBA by more than ${RULE.deltaDb} dB (with ${RULE.floorDb}+).`;
+        card.className = 'live'; age.className = 'age'; el('live-verdict').className = 'verdict'; setNote('');
+        const src = el('live-source'); src.hidden = !LOCAL_CAPABLE;
+        if (LOCAL_CAPABLE) {
+            const direct = localHealthy();
+            src.className = 'source ' + (direct ? 'direct' : 'lag');
+            src.textContent = direct ? 'Direct from the meter' : 'Via the database: events can lag 15+ s' + (LOCAL.error ? ` (meter feed: ${LOCAL.error})` : '');
+        }
+        if (!station) { age.textContent = 'type a sensor name above'; return; }
+        if (feed.error && !L) { age.textContent = 'cannot reach the sensor feed'; age.className = 'age bad'; setNote('Your answers are still saved on this phone.'); return; }
+        if (!L) { age.textContent = feed.everOk ? 'no readings from this sensor yet' : 'connecting\u2026'; return; }
+        el('live-dba').textContent = L.dba.toFixed(1); el('live-dbc').textContent = L.dbc.toFixed(1);
+        const d = L.dbc - L.dba; el('live-delta').textContent = (d >= 0 ? '+' : '\u2212') + Math.abs(d).toFixed(1);
+        const cls = L.cls || classify(L.dba, L.dbc), ageS = (Date.now() - L.ms) / 1000;
+        const open = localHealthy() && LOCAL.open && LOCAL.open.cls ? LOCAL.open.cls : null;
+        if (open) { card.classList.add(open); el('live-verdict').classList.add(open); el('live-verdict').textContent = `Event in progress: ${CLASS_LABEL[open]}`; }
+        else if (cls) { card.classList.add(cls); el('live-verdict').classList.add(cls); el('live-verdict').textContent = `Event: ${CLASS_LABEL[cls]}`; }
+        else el('live-verdict').textContent = 'Below the rule';
+        if (feed.error) { age.textContent = 'feed interrupted (last reading)'; age.className = 'age bad'; }
+        else if (ageS < -3) { age.textContent = 'just now'; setNote(`Your phone's clock looks about ${Math.round(-ageS)} s behind the sensor's, so the session start and end will be off by that much. Set the phone's clock to automatic.`); }
+        else if (ageS <= FEED.staleAfterS) age.textContent = `${Math.max(0, Math.round(ageS))} s ago`;
+        else if (ageS < FEED.offlineAfterS) { age.textContent = `no new reading for ${Math.round(ageS)} s`; age.className = 'age warn'; setNote('Readings pause while a loud sound is going on. Its event shows up below when it ends.'); }
+        else { age.textContent = `no reading for ${Math.round(ageS / 60)} min`; age.className = 'age bad'; setNote('The sensor may be offline, or its Pi is not uploading.'); }
+    }
+
+    // ---- fetching: the latest reading, and the events (only new ones after the first load) ----
+    const currentStation = () => el('station').value.trim();
+    async function sbGet(path) {
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+        try {
+            const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }, signal: ctl.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return await res.json();
+        } finally { clearTimeout(t); }
+    }
+    const rowToEvent = r => ({ ms: Date.parse(r.timestamp), ts: r.timestamp, dba: Number(r.dba), dbc: Number(r.dbc), cls: r.event_class, siren: r.is_siren === true });
+    async function pollOnce() {
+        const station = currentStation();
+        if (!station || feed.busy || localHealthy()) return;                  // the meter's own feed is working: no need to ask the database
+        feed.busy = true; const gen = feed.gen;
+        try {
+            const sid = encodeURIComponent(station);
+            const newest = feed.events.length ? feed.events[feed.events.length - 1].ms : null;
+            const from = running() ? session.start : Date.now() - FEED.firstLoadMin * 60000;
+            const sinceMs = newest !== null ? newest - FEED.overlapS * 1000 : Math.max(from, Date.now() - FEED.lookbackH * 3600000);
+            const [lat, evs] = await Promise.all([
+                sbGet(`noise_logs?select=timestamp,dba,dbc,event_class&station_id=eq.${sid}&order=timestamp.desc&limit=1`),
+                sbGet(`noise_logs?select=timestamp,dba,dbc,delta,event_class,is_siren&station_id=eq.${sid}&event_class=not.is.null&timestamp=gte.${encodeURIComponent(new Date(sinceMs).toISOString())}&order=timestamp.desc&limit=1000`)
+            ]);
+            if (gen !== feed.gen) return;                                   // the sensor name was changed while this was in flight
+            feed.latest = lat.length ? rowToEvent(lat[0]) : null;
+            const fresh = [];
+            for (const r of evs.slice().reverse()) {
+                const rms = Date.parse(r.timestamp);
+                if (feed.seen.has(rms)) continue;
+                feed.seen.add(rms); const ev = rowToEvent(r); feed.events.push(ev); if (!feed.firstLoad) fresh.push(ev);
+            }
+            feed.events.sort((a, b) => a.ms - b.ms);
+            feed.everOk = true; feed.lastOkMs = Date.now(); feed.error = null; feed.firstLoad = false;
+            if (fresh.length) {
+                const last = fresh[fresh.length - 1];
+                el('announce').textContent = `Sensor event: ${last.siren ? 'siren' : CLASS_LABEL[last.cls] || last.cls}, ${last.dba.toFixed(0)} dBA, ${last.dbc.toFixed(0)} dBC.`;
+            }
+        } catch (err) {
+            if (gen === feed.gen) feed.error = String(err && err.message || err);
+        } finally { feed.busy = false; render(); }
+    }
+    // ---- the meter's own feed (only when this page was served by the meter) ----
+    function takeLocalEvent(e) {
+        const ms = Date.parse(e.ts);
+        if (feed.seen.has(ms)) {
+            if (e.siren) {                                                 // the siren check finished after the event closed
+                const ev = feed.events.find(x => x.ms === ms), row = session.rows.find(r => r.ms === ms);
+                if (ev) ev.siren = true;
+                if (row && !row.siren) {
+                    row.siren = true; save();
+                    const card = document.querySelector(`#log .card[data-ms="${ms}"] h3`); if (card) card.textContent = cardTitle(row);
+                }
+            }
+            return null;
+        }
+        feed.seen.add(ms);
+        const ev = { ms, ts: e.ts, dba: Number(e.dba), dbc: Number(e.dbc), cls: e.cls, siren: e.siren === true };
+        feed.events.push(ev); return ev;
+    }
+    async function pollLocal() {
+        if (!LOCAL_CAPABLE || LOCAL.busy) return;
+        LOCAL.busy = true;
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3000);
+        try {
+            const res = await fetch('/live', { cache: 'no-store', signal: ctl.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const d = await res.json();
+            if (d.station && !LOCAL.stationSet && !running()) { el('station').value = d.station; LOCAL.stationSet = true; }
+            if (d.station && d.station !== currentStation()) throw new Error('this meter is not the sensor named above');
+            const L = d.latest;
+            feed.latest = L ? { ms: Date.parse(L.ts), ts: L.ts, dba: Number(L.dba), dbc: Number(L.dbc), cls: L.cls, siren: false } : null;
+            LOCAL.open = d.open || null;
+            const fresh = [];
+            for (const e of (d.events || [])) { const ev = takeLocalEvent(e); if (ev && !feed.firstLoad) fresh.push(ev); }
+            feed.events.sort((a, b) => a.ms - b.ms);
+            LOCAL.lastOkMs = Date.now(); LOCAL.error = null; feed.everOk = true; feed.error = null; feed.firstLoad = false;
+            if (fresh.length) { const last = fresh[fresh.length - 1]; el('announce').textContent = `Sensor event: ${CLASS_LABEL[last.cls] || last.cls}, ${last.dba.toFixed(0)} dBA, ${last.dbc.toFixed(0)} dBC.`; }
+        } catch (err) {
+            LOCAL.error = String(err && err.message || err);
+        } finally { clearTimeout(t); LOCAL.busy = false; render(); }
+    }
+    function scheduleLocal() {
+        clearTimeout(LOCAL.timer); LOCAL.timer = null;
+        if (!LOCAL_CAPABLE || document.visibilityState === 'hidden') return;
+        LOCAL.timer = setTimeout(async () => { await pollLocal(); scheduleLocal(); }, LOCAL.pollMs);
+    }
+    function schedulePoll() {
+        clearTimeout(feed.timer); feed.timer = null;
+        if (document.visibilityState === 'hidden') return;                  // no polling in a background tab
+        feed.timer = setTimeout(async () => { await pollOnce(); schedulePoll(); }, FEED.pollMs);
+    }
+    function resetFeed() {
+        feed.gen++; feed.events = []; feed.latest = null; feed.everOk = false; feed.error = null; feed.seen = new Set(); feed.firstLoad = true; feed.busy = false;
+        LOCAL.lastOkMs = 0; LOCAL.open = null; LOCAL.stationSet = true;
+        render(); pollLocal().then(scheduleLocal); pollOnce().then(schedulePoll);
+    }
+    async function loadStations() {
+        try {
+            const rows = await sbGet('stations?select=id,name&is_active=eq.true&order=id.asc');
+            const dl = el('stations'); dl.textContent = '';
+            rows.filter(r => !/^host-/.test(r.id)).forEach(r => { const o = document.createElement('option'); o.value = r.id; o.textContent = r.name || r.id; dl.appendChild(o); });
+        } catch (e) { /* the box still takes any sensor name typed in */ }
+    }
+
+    function toggleSession() {
+        if (session.start === null) {
+            const station = clean(el('station').value);
+            if (!station) { toast('Type the sensor name first.'); return; }
+            session = { start: Date.now(), end: null, station, rows: [], taps: [] };
+            toast(`Started at ${denver(session.start).slice(11)}`); keepAwake();
+        } else if (running()) {
+            if (!confirm('End the session? Wait a minute after the last vehicle so its event can arrive.')) return;
+            session.end = Date.now(); toast(`Ended at ${denver(session.end).slice(11)}. Answer any open cards, then download.`);
+        }
+        save(); render(); pollOnce().then(schedulePoll);
+    }
+    function csv() {
+        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close';
+        const start = new Date(session.start).toISOString(), end = session.end ? new Date(session.end).toISOString() : '';
+        const line = (ms, rest) => [start, end, clean(session.station), new Date(ms).toISOString(), denver(ms)].concat(rest).join(',');
+        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind, r.exhaust, r.rev ? 'yes' : '', '']) }));
+        // a tapped truck or bus: class 'tap', the time it was tapped, no readings
+        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '']) }));
+        return [head].concat(rows.concat(taps).sort((a, b) => a.ms - b.ms).map(r => r.text)).join('\n') + '\n';
+    }
+    const logged = () => session.rows.length + session.taps.length;
+    async function copy() {
+        if (!logged()) { toast('Nothing to copy yet.'); return; }
+        const text = csv(), box = el('csvbox');
+        try { await navigator.clipboard.writeText(text); toast(`Copied ${logged()} rows.`); box.hidden = true; }
+        catch (e) { box.hidden = false; box.value = text; box.focus(); box.select(); toast('Select the text below and copy it.'); }
+    }
+    function download() {
+        if (!logged()) { toast('Nothing to download yet.'); return; }
+        const blob = new Blob([csv()], { type: 'text/csv' }), a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `spotter_${new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_')}Z.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast(`Downloaded ${logged()} rows.`);
+    }
+    function clearAll() {
+        if (session.start === null || !confirm('Delete this session? Copy or download it first if you need it.')) return;
+        session = { start: null, end: null, station: '', rows: [], taps: [] }; el('log').textContent = ''; el('csvbox').hidden = true;
+        save(); render(); toast('Cleared.');
+    }
+
+    let lock = null;
+    async function keepAwake() {
+        try {
+            if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; el('awake').textContent = 'The screen may turn off; tap anything to keep it on.'; }); }
+            el('awake').textContent = lock ? 'The screen will stay on while this page is open.' : 'Keep the screen on yourself; this phone did not allow the page to.';
+        } catch (e) { el('awake').textContent = 'Keep the screen on yourself; this phone did not allow the page to.'; }
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') { if (running()) keepAwake(); pollLocal().then(scheduleLocal); pollOnce().then(schedulePoll); } else { schedulePoll(); scheduleLocal(); }
+    });
+
+    function tickClock() { el('clock').textContent = `Phone clock (Denver): ${denver(Date.now()).slice(11)}`; renderLive(); }
+
+    document.querySelectorAll('#truck-buttons button').forEach(b => b.addEventListener('click', () => logTruck(b.dataset.truck)));
+    el('session').addEventListener('click', toggleSession); el('copy').addEventListener('click', copy);
+    el('download').addEventListener('click', download); el('clear').addEventListener('click', clearAll);
+    let stationTimer = null;
+    el('station').addEventListener('input', () => {
+        try { localStorage.setItem(STATION_KEY, el('station').value); } catch (e) { /* storage blocked */ }
+        clearTimeout(stationTimer); stationTimer = setTimeout(resetFeed, 700);
+    });
+    load(); session.rows.slice().sort((a, b) => a.ms - b.ms).forEach(addCard); session.taps.slice().sort((a, b) => a.ms - b.ms).forEach(addTap); render(); tickClock(); setInterval(tickClock, 500); loadStations(); pollLocal().then(scheduleLocal); pollOnce().then(schedulePoll);
+</script>
+</body>
+</html>
