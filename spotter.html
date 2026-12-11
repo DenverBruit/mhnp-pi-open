@@ -55,7 +55,7 @@
     .trucks-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
     .trucks h2 { margin: 0 0 2px; font-size: 1rem; }
     .trucks .muted { margin: 0 0 6px; font-size: 0.9rem; }
-    .trucks .choices { margin: 0; gap: 6px; }
+    .trucks .choices { margin: 0 0 6px; gap: 6px; }
     .trucks .choices button { font-size: 0.9rem; }
     .choices button:disabled { opacity: 0.45; cursor: default; }
     .tap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; background: #1f2a33; border: 2px solid #3a4a58; border-radius: 12px; padding: 6px 12px; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
@@ -73,7 +73,7 @@
     <details class="how"><summary>How this works</summary>
         <p class="lead">Sit or stand where you can see the road by the sensor and press <strong>Start session</strong>. Each time the monitor flags a loud sound, a card appears in the log. Say what it was and how the exhaust sounded.</p>
         <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). If you are not sure which vehicle it was, choose <strong>Can&rsquo;t tell</strong>. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
-        <p class="lead">For buses and other large commercial vehicles, tap the matching button at the bottom of the screen as one passes the sensor, whether or not the monitor flags it. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
+        <p class="lead">For any vehicle you want on the record (a motorcycle, a private vehicle, a bus or another large commercial vehicle), tap the matching button at the bottom of the screen as it passes the sensor, whether or not the monitor flags it. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
         <p class="lead">An event is 85 or more dBA, or dBC more than 15 dB above dBA with 85 or more on either.</p>
     </details>
 
@@ -110,15 +110,21 @@
     <p class="muted" id="awake"></p>
 
     <section class="trucks" aria-labelledby="trucks-title">
-        <div class="trucks-head"><h2 id="trucks-title">Large commercial vehicle passing?</h2> <span class="muted" id="tap-total"></span></div>
+        <div class="trucks-head"><h2 id="trucks-title">Vehicle passing?</h2> <span class="muted" id="tap-total"></span></div>
         <p class="muted" id="tap-hint">Start a session, then tap as it passes the sensor.</p>
-        <div class="choices three" id="truck-buttons">
+        <div id="truck-buttons">
+          <div class="choices">
+            <button type="button" data-truck="motorcycle" disabled>Motorcycle</button>
+            <button type="button" data-truck="car" disabled>Private vehicle</button>
+          </div>
+          <div class="choices three">
             <button type="button" data-truck="bus" disabled>Bus</button>
             <button type="button" data-truck="semi" disabled>Semi</button>
             <button type="button" data-truck="dump_truck" disabled>Dump truck</button>
             <button type="button" data-truck="small_truck" disabled>Smaller work truck</button>
             <button type="button" data-truck="garbage_truck" disabled>Garbage truck</button>
             <button type="button" data-truck="large_truck" disabled>Large truck, not a semi</button>
+          </div>
         </div>
     </section>
 
@@ -133,7 +139,7 @@
 <script>
     const KINDS = { motorcycle: 'Motorcycle', car: 'Car, SUV or pickup', truck_bus: 'Large commercial vehicle', other: 'Other sound' };
     const EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock', unsure: 'Can\u2019t tell' };
-    const TRUCKS = { bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi' };   // box, delivery, utility
+    const TRUCKS = { motorcycle: 'Motorcycle', car: 'Private vehicle', bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi' };   // box, delivery, utility
     const DOUBLE_TAP_MS = 2000;
     const SESSION_KEY = 'spotter-session-v2', STATION_KEY = 'spotter-station-v1', GUARD_MS = 400;
     let session = { start: null, end: null, station: '', rows: [], taps: [] };   // rows: events the monitor flagged; taps: trucks and buses seen
