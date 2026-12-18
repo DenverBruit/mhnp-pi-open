@@ -19,6 +19,11 @@
     .bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin-bottom: 14px; }
     label { display: block; font-size: 0.95rem; color: #c9c9c9; margin-bottom: 4px; }
     input { font: inherit; color: #fff; background: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 8px; padding: 10px 12px; min-height: 48px; width: 12rem; }
+    .seg { display: flex; margin-bottom: 8px; }
+    .seg button { font: inherit; font-weight: 700; min-height: 48px; padding: 10px 14px; color: #fff; background: #333; border: 1px solid #6a6a6a; cursor: pointer; touch-action: manipulation; }
+    .seg button:first-child { border-radius: 10px 0 0 10px; } .seg button:last-child { border-radius: 0 10px 10px 0; border-left: 0; }
+    .seg button[aria-pressed="true"] { background: #00e676; color: #000; border-color: #00e676; }
+    .seg button:disabled { opacity: 0.55; cursor: default; }
     .clock { font-variant-numeric: tabular-nums; color: #c9c9c9; font-size: 0.95rem; padding-bottom: 12px; }
     button:focus-visible, input:focus-visible { outline: 3px solid #00e676; outline-offset: 2px; }
     #toast { min-height: 1.6em; margin: 0 0 10px; color: #00e676; font-weight: 700; }
@@ -80,6 +85,10 @@
     <div class="bar">
         <div>
             <label for="station">Sensor you are next to</label>
+            <div class="seg" id="seg" role="group" aria-label="Choose a sensor">
+                <button type="button" data-station="meter-01" aria-pressed="false">meter-01</button>
+                <button type="button" data-station="bench-zero" aria-pressed="false">bench-zero</button>
+            </div>
             <input id="station" type="text" value="meter-01" list="stations" autocomplete="off" autocapitalize="off" spellcheck="false">
             <datalist id="stations"></datalist>
         </div>
@@ -261,6 +270,7 @@
         el('session').textContent = running() ? 'End session' : session.start === null ? 'Start session' : 'Session ended';
         el('session').disabled = session.start !== null && !running();
         el('station').disabled = running();
+        document.querySelectorAll('#seg button').forEach(b => { b.disabled = running(); b.setAttribute('aria-pressed', String(b.dataset.station === currentStation())); });
         el('tap-total').textContent = session.taps.length ? `(${session.taps.length} logged)` : '';
         el('tap-hint').hidden = running();                              // the buttons say it all while a session runs; keep the pinned bar short
         el('tap-hint').textContent = session.start === null ? 'Start a session, then tap as it passes the sensor.' : 'Session ended.';
@@ -461,9 +471,15 @@
     el('session').addEventListener('click', toggleSession); el('copy').addEventListener('click', copy);
     el('download').addEventListener('click', download); el('clear').addEventListener('click', clearAll);
     let stationTimer = null;
+    document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
+        if (running() || el('station').value === b.dataset.station) return;
+        el('station').value = b.dataset.station; LOCAL.stationSet = true;
+        el('station').dispatchEvent(new Event('input'));
+        render();
+    }));
     el('station').addEventListener('input', () => {
         try { localStorage.setItem(STATION_KEY, el('station').value); } catch (e) { /* storage blocked */ }
-        clearTimeout(stationTimer); stationTimer = setTimeout(resetFeed, 700);
+        clearTimeout(stationTimer); stationTimer = setTimeout(resetFeed, 700); render();
     });
     load(); session.rows.slice().sort((a, b) => a.ms - b.ms).forEach(addCard); session.taps.slice().sort((a, b) => a.ms - b.ms).forEach(addTap); render(); tickClock(); setInterval(tickClock, 500); loadStations(); pollLocal().then(scheduleLocal); pollOnce().then(schedulePoll);
 </script>
