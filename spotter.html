@@ -20,7 +20,9 @@
     label { display: block; font-size: 0.95rem; color: #c9c9c9; margin-bottom: 4px; }
     input { font: inherit; color: #fff; background: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 8px; padding: 10px 12px; min-height: 48px; width: 12rem; }
     .clock { font-variant-numeric: tabular-nums; color: #c9c9c9; font-size: 0.95rem; padding-bottom: 12px; }
-    button:focus-visible, input:focus-visible { outline: 3px solid #00e676; outline-offset: 2px; }
+    select { font: inherit; color: #fff; background: #2a2a2a; border: 1px solid #5a5a5a; border-radius: 8px; padding: 10px 12px; min-height: 48px; width: 17rem; max-width: 100%; }
+    #station { margin-top: 6px; width: 17rem; max-width: 100%; box-sizing: border-box; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #00e676; outline-offset: 2px; }
     #toast { min-height: 1.6em; margin: 0 0 10px; color: #00e676; font-weight: 700; }
     .muted { color: #c9c9c9; font-size: 0.95rem; }
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
@@ -81,9 +83,9 @@
 
     <div class="bar">
         <div>
-            <label for="station">Sensor you are next to</label>
-            <input id="station" type="text" value="meter-01" list="stations" autocomplete="off" autocapitalize="off" spellcheck="false">
-            <datalist id="stations"></datalist>
+            <label for="station-pick">Sensor you are next to</label>
+            <select id="station-pick"><option value="meter-01">meter-01</option><option value="__other__">Other (type a name)</option></select>
+            <input id="station" type="text" value="meter-01" aria-label="Sensor name" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
         </div>
         <div class="clock" id="clock" aria-label="Phone clock in Denver time"></div>
     </div>
@@ -178,9 +180,16 @@
     const denver = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'America/Denver' });          // 2026-10-03 13:22:14
     const clean = s => String(s).replace(/[",\r\n]+/g, ' ').trim();
 
+    // the sensor list is a dropdown; the text box (which the rest of the page reads) shows only for "Other", e.g. a sensor not on the public list
+    function syncPick() {
+        const pick = el('station-pick'), box = el('station'), v = box.value.trim();
+        const known = Array.from(pick.options).some(o => o.value === v && o.value !== '__other__');
+        pick.value = known ? v : '__other__'; box.hidden = known;
+    }
     function load() {
         try { const x = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); if (x && Array.isArray(x.rows)) session = x; if (!Array.isArray(session.taps)) session.taps = []; } catch (e) { /* start fresh */ }
         try { const v = session.start && !session.end ? session.station : localStorage.getItem(STATION_KEY); if (v) el('station').value = v; } catch (e) { /* storage blocked: keep going in memory */ }
+        syncPick();
     }
     function save() { try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (e) { toast('This phone is not saving. Download the CSV before leaving the page.'); } }
     function toast(msg) { el('toast').textContent = msg; }
@@ -268,7 +277,7 @@
         el('empty').textContent = session.start === null ? 'Press Start session to begin.' : running() ? 'Waiting for a flagged event.' : 'No events were flagged.';
         el('session').textContent = running() ? 'End session' : session.start === null ? 'Start session' : 'Session ended';
         el('session').disabled = session.start !== null && !running();
-        el('station').disabled = running();
+        el('station').disabled = running(); el('station-pick').disabled = running();
         el('tap-total').textContent = session.taps.length ? `(${session.taps.length} logged)` : '';
         el('tap-hint').hidden = running();                              // the buttons say it all while a session runs; keep the pinned bar short
         el('tap-hint').textContent = session.start === null ? 'Start a session, then tap as it passes the sensor.' : 'Session ended.';
@@ -288,7 +297,7 @@
             src.className = 'source ' + (direct ? 'direct' : 'lag');
             src.textContent = direct ? 'Direct from the meter' : 'Via the database: events can lag 15+ s' + (LOCAL.error ? ` (meter feed: ${LOCAL.error})` : '');
         }
-        if (!station) { age.textContent = 'type a sensor name above'; return; }
+        if (!station) { age.textContent = 'choose a sensor above'; return; }
         if (feed.error && !L) { age.textContent = 'cannot reach the sensor feed'; age.className = 'age bad'; setNote('Your answers are still saved on this phone.'); return; }
         if (!L) { age.textContent = feed.everOk ? 'no readings from this sensor yet' : 'connecting\u2026'; return; }
         el('live-dba').textContent = L.dba.toFixed(1); el('live-dbc').textContent = L.dbc.toFixed(1);
@@ -373,7 +382,7 @@
             const res = await fetch('/live', { cache: 'no-store', signal: ctl.signal });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const d = await res.json();
-            if (d.station && !LOCAL.stationSet && !running()) { el('station').value = d.station; LOCAL.stationSet = true; }
+            if (d.station && !LOCAL.stationSet && !running()) { el('station').value = d.station; syncPick(); LOCAL.stationSet = true; }
             if (d.station && d.station !== currentStation()) throw new Error('this meter is not the sensor named above');
             const L = d.latest;
             feed.latest = L ? { ms: Date.parse(L.ts), ts: L.ts, dba: Number(L.dba), dbc: Number(L.dbc), cls: L.cls, siren: false } : null;
@@ -405,15 +414,17 @@
     async function loadStations() {
         try {
             const rows = await sbGet('stations?select=id,name&is_active=eq.true&order=id.asc');
-            const dl = el('stations'); dl.textContent = '';
-            rows.filter(r => !/^host-/.test(r.id)).forEach(r => { const o = document.createElement('option'); o.value = r.id; o.textContent = r.name || r.id; dl.appendChild(o); });
-        } catch (e) { /* the box still takes any sensor name typed in */ }
+            const pick = el('station-pick'); pick.textContent = '';
+            rows.filter(r => !/^host-/.test(r.id)).forEach(r => { const o = document.createElement('option'); o.value = r.id; o.textContent = r.name && r.name !== r.id ? `${r.id} \u00b7 ${r.name}` : r.id; pick.appendChild(o); });
+            const other = document.createElement('option'); other.value = '__other__'; other.textContent = 'Other (type a name)'; pick.appendChild(other);
+            syncPick();
+        } catch (e) { /* the list stays short; Other still takes any sensor name typed in */ }
     }
 
     function toggleSession() {
         if (session.start === null) {
             const station = clean(el('station').value);
-            if (!station) { toast('Type the sensor name first.'); return; }
+            if (!station) { toast('Choose a sensor first.'); return; }
             session = { start: Date.now(), end: null, station, rows: [], taps: [] };
             toast(`Started at ${denver(session.start).slice(11)}`); keepAwake();
         } else if (running()) {
@@ -470,6 +481,11 @@
     el('session').addEventListener('click', toggleSession); el('copy').addEventListener('click', copy);
     el('download').addEventListener('click', download); el('clear').addEventListener('click', clearAll);
     let stationTimer = null;
+    el('station-pick').addEventListener('change', () => {
+        const pick = el('station-pick'), box = el('station');
+        if (pick.value === '__other__') { box.hidden = false; box.value = ''; box.focus(); return; }
+        box.hidden = true; box.value = pick.value; box.dispatchEvent(new Event('input'));       // the same path as typing the name
+    });
     el('station').addEventListener('input', () => {
         try { localStorage.setItem(STATION_KEY, el('station').value); } catch (e) { /* storage blocked */ }
         clearTimeout(stationTimer); stationTimer = setTimeout(resetFeed, 700);
