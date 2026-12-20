@@ -58,7 +58,7 @@ Environment (systemd unit or .env next to this file)
                                    oct_band_series.sql must be run in Supabase first, or the series is dropped on upload). About 3 KB
                                    per event. Passes that are not events keep their two peak band sets only. Set OCT_SERIES=all to keep
                                    the series of every pass (about 3 KB each, and most passes are not events: it can fill the database).
-    OCT_PULSE                      default 0 (off). Needs OCT_BANDS on (an Oct sensor). While a pass is loud, read the 40-100 Hz bands about 40
+    OCT_PULSE                      default 0 (off). Needs OCT_BANDS on (an Oct sensor). While a pass is loud, read the 40-200 Hz bands about 40
                                    times a second and store the pulse numbers of the pass: pulse_hz (strongest rate of beating, 2 to 16 a
                                    second), pulse_db (its swing), pulse_share (how regular, 0 to 1), pulse_s and pulse_spec (57 swings,
                                    the whole beating spectrum). pass_pulse.sql must be run in Supabase first, or they are dropped on upload.
@@ -288,9 +288,10 @@ REG_PAGE = 0x63
 REG_BANDS = 0x64
 N_BANDS = 27
 OCT_TAVG_MS = 125
-PULSE_BAND_FIRST, PULSE_BANDS = 3, 5   # OCT_PULSE reads bands 3 to 7 (40, 50, 63, 80, 100 Hz): one 10-byte block. Until Dec 20 2026 it was
-#                                        bands 5 to 9 (63-160 Hz), but the tones of the loudest low-frequency passes sit mostly at 40-63 Hz
-PULSE_BAND_HZ = (40, 100)                # lowest and highest band read, saved with each pass's loudest-4-seconds window (pulse_peak.band_hz)
+PULSE_BAND_FIRST, PULSE_BANDS = 3, 8   # OCT_PULSE reads bands 3 to 10 (40, 50, 63, 80, 100, 125, 160, 200 Hz): one 16-byte block. Before Dec 20 2026
+#                                        it was bands 5 to 9 (63-160 Hz); for a few hours that day, bands 3 to 7 (40-100 Hz). Loud passes have
+#                                        their strongest low tone at 40-63 Hz in most cases and at 125 Hz in some, so both are covered
+PULSE_BAND_HZ = (40, 200)                # lowest and highest band read, saved with each pass's loudest-4-seconds window (pulse_peak.band_hz)
 SCRATCH_MARKER = 0x5A  # written to REG_SCRATCH after every successful open; anything else read back later means the sensor reset
 RESET_CLEAR_STATS = 0x1E  # reset peak, over/under counters, history, min/max (not a full reset)
 SAMPLES_PER_WINDOW = 4  # 4 x 250 ms = 1 s window
@@ -854,7 +855,7 @@ class PassTracker:
         self.active = False
         self.series = []                                  # Oct band readings of the open pass (OCT_SERIES), else empty
         self.series_max = int(max_seconds * 4) + 8        # a pass is at most max_seconds long: four readings a second, plus slack
-        self.pulse = []                                   # (monotonic seconds, 40-100 Hz level dB) of the open pass (OCT_PULSE), else empty
+        self.pulse = []                                   # (monotonic seconds, 40-200 Hz level dB) of the open pass (OCT_PULSE), else empty
         self.pulse_max = int(max_seconds * 45) + 50       # about 40 a second for at most max_seconds, plus slack
 
     def reset(self) -> None:
@@ -954,7 +955,7 @@ class PassTracker:
         """Feed one second: its quarter-second (dBA, dBC) readings, the event class of that second (or None), its
         (LAeq, LCeq), and its valid quarter-second dBZ readings (research only). bands (research only, Oct): a list as long as
         samples, each item the 27 band levels read with that sample or None. pulse (research only, OCT_PULSE): this second's
-        (monotonic seconds, 40-100 Hz level) readings, about 40 of them. Returns the passes this second closed."""
+        (monotonic seconds, 40-200 Hz level) readings, about 40 of them. Returns the passes this second closed."""
         closed = []
         if not samples:
             return closed
@@ -2319,7 +2320,7 @@ class SoundSensor:
         return [round(v, 1) for v in levels]
 
     def read_pulse(self) -> float | None:
-        """OCT_PULSE: the level, in dB, of the 40-100 Hz bands together (power sum of five bands, one 10-byte block read from the
+        """OCT_PULSE: the level, in dB, of the 40-200 Hz bands together (power sum of eight bands, one 16-byte block read from the
         band page), or None. The page is always put back to 0. All or nothing: one invalid band throws the reading away.
         Research only: a failure here never touches the dBA/dBC readings."""
         if not self.bands_on:
@@ -2652,7 +2653,7 @@ def sensor_loop() -> None:
         samples = []  # (dBA, dBC) pairs, each from a single I2C read
         zs = []       # dBZ of those same reads, where valid (research only: minute summaries and passes)
         bands = []    # one item per sample: the Oct's 27 band levels read right after it, or None (research only)
-        pulse = []    # OCT_PULSE: (monotonic seconds, 40-100 Hz level) readings, about 40 a second while the sound is loud
+        pulse = []    # OCT_PULSE: (monotonic seconds, 40-200 Hz level) readings, about 40 a second while the sound is loud
         for i in range(SAMPLES_PER_WINDOW):
             reading = sensor.read_fast()
             if reading:

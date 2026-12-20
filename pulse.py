@@ -1,11 +1,12 @@
 """Pulse numbers for one loud pass: how fast, how deep and how regular the beating of its low-frequency level is.
 
-Research only. With OCT_PULSE=1 the monitor reads the 40-100 Hz bands about 40 times a second while a pass is loud and hands
+Research only. With OCT_PULSE=1 the monitor reads the 40-200 Hz bands about 40 times a second while a pass is loud and hands
 the readings, as (seconds, dB) pairs, to analyse() when the pass closes. Nothing here touches the sensor.
 
 What is measured (fixed before any data was looked at, Dec 19 2026):
-  1. level      the power sum of the 40, 50, 63, 80 and 100 Hz bands, in dB (made by the caller). Until Dec 20 2026 it was the 63, 80,
-                100, 125 and 160 Hz bands; it moved down because the strongest low tones of loud passes sit mostly at 40-63 Hz
+  1. level      the power sum of the 40, 50, 63, 80, 100, 125, 160 and 200 Hz bands, in dB (made by the caller). Until Dec 20 2026 it
+                was the 63, 80, 100, 125 and 160 Hz bands (for a few hours that day, 40-100 Hz); it widened because the strongest low
+                tones of loud passes sit mostly at 40-63 Hz, and in some at 125 Hz
   2. trend      a 1-second moving average of the level, taken away, so the slow rise and fall of a vehicle driving past is not
                 counted as pulsing
   3. core       only readings within 10 dB of the pass's loud end (its 95th percentile level), so the quiet tails do not count
@@ -118,7 +119,7 @@ def analyse(readings):
 
 def peak_window(readings, seconds=PEAK_WINDOW_SECONDS):
     """The loudest stretch of a pass, kept as raw readings so any measure can be worked out later: the window of `seconds` with the
-    most sound energy in the 40-100 Hz level. Returns {"from_s": seconds from the pass's first pulse reading to the window's start,
+    most sound energy in the 40-200 Hz level. Returns {"from_s": seconds from the pass's first pulse reading to the window's start,
     "ms": [each reading's time in ms from the window's start], "db": [its level, 0.1 dB]} or None (under 20 readings, or not in
     time order). A pass shorter than the window gives all of it. Needs no spacing between readings: the times are kept."""
     if not readings or len(readings) < PEAK_MIN_READINGS:
