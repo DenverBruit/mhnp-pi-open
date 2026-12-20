@@ -7,7 +7,7 @@ It never holds anything secret: each Pi's `.env` (with its device token), databa
 
 | File | What it is |
 |---|---|
-| `main.py`, `siren_detector.py`, `denver_311.py` | the monitor (and, with `ROLE=filer`, the 311 filer) |
+| `main.py`, `pulse.py`, `siren_detector.py`, `denver_311.py` | the monitor (and, with `ROLE=filer`, the 311 filer) |
 | `setup.sh` | sets a Pi up from scratch (packages, model, service, device token, staying online). Safe to re-run. `bash setup.sh network` redoes just the staying-online part: Wi-Fi power saving off, Wi-Fi retries forever, a network check that reconnects a dropped Wi-Fi (reboots after ~30 min offline), and a hardware watchdog. `bash setup.sh service` redoes just the monitor's service, including its watchdog (restarts a stuck monitor; reasons in `restarts.log`) |
 | `pi-git-setup.sh` | **once per Pi**: makes `~/Documents` a copy of this repo (no key or login needed) |
 | `requirements*.txt` | the Python packages and their exact versions (what meter-01 ran on Nov 14 2026), split by job: `requirements.txt` for every Pi, `-meter` (microphone, sound model) and `-meter-optional` (scipy, the model runtime) for meters, `-311` (Playwright) for the filer and any meter that files reports; `setup.sh` installs the ones that fit, so every Pi of a kind matches and carries nothing it doesn't use |
@@ -114,6 +114,13 @@ its device token and its `.env`. A copied card would share all of those with the
    keep their two peak band sets only, because most passes are not events and a series on each would be most of the storage.
    `OCT_SERIES=all` keeps the series of every pass instead. Run `oct_band_series.sql` in Supabase first
    (mhnp-db-open), or the series is dropped on upload. Meant for a research meter, not the whole network.
+   **Pulse numbers (optional, needs the Oct bands above):** add `OCT_PULSE=1` to measure the thumping of loud vehicles. While a
+   pass is loud the meter reads the 63-160 Hz bands about 40 times a second and stores five numbers with the pass: `pulse_hz` (the
+   strongest rate of beating, 2 to 16 a second), `pulse_db` (its swing), `pulse_share` (how regular it is, 0 to 1), `pulse_s` and
+   `pulse_spec` (the whole beating spectrum, 57 numbers). The raw readings are not stored. It sets the sensor's averaging time to
+   31 ms (`OCT_PULSE_TAVG_MS`, 16 to 125) instead of 125 ms, which also changes the band levels and may change dBA/dBC, so use it on a
+   research meter only. Run `pass_pulse.sql` in Supabase first (mhnp-db-open), or the numbers are dropped on upload. `pulse.py`
+   has the definitions. The log's "Oct band recording on" line says the averaging time in use.
 3. **Raspberry Pi Connect.** If Imager didn't set it up, on the Pi run `rpi-connect on` and `rpi-connect signin` (Raspberry
    Pi OS Lite already includes the Lite version of Connect; don't install the full `rpi-connect` on it). Then run
    `sudo loginctl enable-linger mhnp` (`setup.sh` does this too). Without it Connect only starts after someone logs in at
