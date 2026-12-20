@@ -64,7 +64,8 @@ Environment (systemd unit or .env next to this file)
                                    the whole beating spectrum). pass_pulse.sql must be run in Supabase first, or they are dropped on upload.
                                    Sets the sensor's averaging time to OCT_PULSE_TAVG_MS (default 31, allowed 16 to 125) instead of 125 ms:
                                    this also changes the 27 band levels, and dBA/dBC may differ from a 125 ms meter (the Oct's fast dBA/dBC
-                                   registers may follow it), so use it on a research meter only. Raw readings are not stored.
+                                   registers may follow it), so use it on a research meter only. Only the loudest 4 seconds of each pass are kept as raw readings
+                                   (pulse_peak: times and levels, about 1 KB; pass_pulse_peak.sql must be run first), so any measure can be worked out later.
     PASS_FLOOR_DBA / PASS_FLOOR_DBC   default 75 / 85: a pass is logged once dBA or dBC reaches this. Same rules as events otherwise
                                    (EPISODE_* settings: one record per sound, a new record when a second vehicle comes along).
     PASS_FLOOR_NIGHT_DBA / PASS_FLOOR_NIGHT_DBC   default unset (off). A lower pass floor for the night hours only, e.g.
@@ -936,6 +937,9 @@ class PassTracker:
         if self.pulse:
             try:
                 row.update(pulse_mod.analyse(self.pulse) or {})
+                peak = pulse_mod.peak_window(self.pulse)   # the loudest 4 s as raw readings, for working out other measures later
+                if peak:
+                    row["pulse_peak"] = peak
             except Exception:
                 log.exception("Pulse analysis error")   # research only: never let it lose the pass
         self.active = False

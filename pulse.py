@@ -30,6 +30,8 @@ CORE_BELOW_TOP_DB = 10.0          # keep readings within this many dB of the pas
 MIN_CORE_SECONDS = 2.0            # shorter than this: no numbers
 MIN_READINGS = 40
 MAX_READINGS = 1500               # a 30 s pass at 40 a second is 1200; more than this is a mistake
+PEAK_WINDOW_SECONDS = 4.0         # the loudest stretch kept raw (pulse_peak): a vehicle is loud for only a few seconds
+PEAK_MIN_READINGS = 20
 
 
 def power_sum_db(levels):
@@ -110,4 +112,37 @@ def analyse(readings):
         "pulse_share": round(near / total, 3) if total > 0 else 0.0,
         "pulse_s": round(core_seconds, 1),
         "pulse_spec": [round(min(s, 100.0), 2) for s in swing],
+    }
+
+
+def peak_window(readings, seconds=PEAK_WINDOW_SECONDS):
+    """The loudest stretch of a pass, kept as raw readings so any measure can be worked out later: the window of `seconds` with the
+    most sound energy in the 63-160 Hz level. Returns {"from_s": seconds from the pass's first pulse reading to the window's start,
+    "ms": [each reading's time in ms from the window's start], "db": [its level, 0.1 dB]} or None (under 20 readings, or not in
+    time order). A pass shorter than the window gives all of it. Needs no spacing between readings: the times are kept."""
+    if not readings or len(readings) < PEAK_MIN_READINGS:
+        return None
+    readings = readings[:MAX_READINGS]
+    times = [t for t, _ in readings]
+    if any(times[i + 1] < times[i] for i in range(len(times) - 1)):
+        return None
+    energy = [10.0 ** (v / 10.0) for _, v in readings]
+    best, best_i, best_j = -1.0, 0, 0
+    total = 0.0
+    i = 0
+    for j in range(len(readings)):
+        total += energy[j]
+        while times[j] - times[i] > seconds:
+            total -= energy[i]
+            i += 1
+        if total > best:
+            best, best_i, best_j = total, i, j
+    n = best_j - best_i + 1
+    if n < PEAK_MIN_READINGS:
+        return None
+    t0 = times[best_i]
+    return {
+        "from_s": round(t0 - times[0], 2),
+        "ms": [int(round((times[k] - t0) * 1000.0)) for k in range(best_i, best_j + 1)],
+        "db": [round(readings[k][1], 1) for k in range(best_i, best_j + 1)],
     }
