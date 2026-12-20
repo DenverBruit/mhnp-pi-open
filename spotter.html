@@ -152,6 +152,7 @@
 
 <script>
     const KINDS = { motorcycle: 'Motorcycle', car: 'Car, SUV or pickup', truck_bus: 'Large commercial vehicle', other: 'Other sound' };
+    const SPEED = { steady: 'Steady speed', speeding_up: 'Speeding up', slowing: 'Slowing down' };      // optional: how it was moving
     const EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock', unsure: 'Can\u2019t tell' };
     const TRUCKS = { motorcycle: 'Motorcycle', car: 'Private vehicle', bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi', noticed_indoors: 'Noticed indoors', sounds_modified: 'Sounds modified', annoying: 'Annoying' };
     const NOTICES = ['noticed_indoors', 'sounds_modified', 'annoying'];   // taps that name no vehicle: just a time, matched to the sensor's readings later   // box, delivery, utility
@@ -234,6 +235,7 @@
         card.appendChild(h);
         card.appendChild(choiceRow(row, 'kind', KINDS));
         card.appendChild(choiceRow(row, 'exhaust', EXHAUST, ' three'));
+        card.appendChild(choiceRow(row, 'speed', SPEED, ' three speed'));
         const label = document.createElement('label'); label.className = 'rev';
         const box = document.createElement('input'); box.type = 'checkbox'; box.checked = row.rev === true;
         box.addEventListener('change', () => { row.rev = box.checked; save(); });
@@ -271,7 +273,7 @@
         const have = new Set(session.rows.map(r => r.ms)), added = [];
         for (const ev of feed.events) {
             if (have.has(ev.ms) || ev.ms < session.start || (session.end !== null && ev.ms > session.end)) continue;
-            const row = { ts: ev.ts, ms: ev.ms, dba: ev.dba, dbc: ev.dbc, cls: ev.cls, siren: ev.siren, kind: '', exhaust: '', rev: false };
+            const row = { ts: ev.ts, ms: ev.ms, dba: ev.dba, dbc: ev.dbc, cls: ev.cls, siren: ev.siren, kind: '', exhaust: '', speed: '', rev: false };
             session.rows.push(row); added.push(row); addCard(row);
         }
         if (added.length) { save(); if (navigator.vibrate) navigator.vibrate(60); }
@@ -440,12 +442,12 @@
         save(); render(); pollOnce().then(schedulePoll);
     }
     function csv() {
-        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close';
+        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close,speed';
         const start = new Date(session.start).toISOString(), end = session.end ? new Date(session.end).toISOString() : '';
         const line = (ms, rest) => [start, end, clean(session.station), new Date(ms).toISOString(), denver(ms)].concat(rest).join(',');
-        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind, r.exhaust, r.rev ? 'yes' : '', '']) }));
+        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind, r.exhaust, r.rev ? 'yes' : '', '', r.speed || '']) }));
         // a tapped truck or bus: class 'tap', the time it was tapped, no readings
-        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '']) }));
+        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '', '']) }));
         return [head].concat(rows.concat(taps).sort((a, b) => a.ms - b.ms).map(r => r.text)).join('\n') + '\n';
     }
     const logged = () => session.rows.length + session.taps.length;
