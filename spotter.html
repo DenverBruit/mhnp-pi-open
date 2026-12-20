@@ -156,6 +156,8 @@
     const TRUCKS = { motorcycle: 'Motorcycle', car: 'Private vehicle', bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi', noticed_indoors: 'Noticed indoors', sounds_modified: 'Sounds modified', annoying: 'Annoying' };
     const NOTICES = ['noticed_indoors', 'sounds_modified', 'annoying'];   // taps that name no vehicle: just a time, matched to the sensor's readings later   // box, delivery, utility
     const DOUBLE_TAP_MS = 2000;
+    const PAIR_MS = 10000;                                              // 'Sounds modified' / 'Annoying' go with the vehicle tapped in the 10 s before
+    const PAIRED = ['sounds_modified', 'annoying'];
     const SESSION_KEY = 'spotter-session-v2', STATION_KEY = 'spotter-station-v1', GUARD_MS = 400;
     let session = { start: null, end: null, station: '', rows: [], taps: [] };   // rows: events the monitor flagged; taps: trucks and buses seen
     let movedAt = 0;                                                    // when a new card last pushed the others down
@@ -241,17 +243,24 @@
         card.appendChild(label);
         insertByTime(card, row.ms); movedAt = Date.now();
     }
+    const pairedVehicle = tap => tap.after ? session.taps.find(t => t.ms === tap.after && !NOTICES.includes(t.kind)) : null;   // gone if that tap was removed
     // trucks and buses, logged by eye as they pass: only the time is kept here; readings are matched to it later
     function addTap(tap) {
         const line = document.createElement('div'); line.className = 'tap';
-        const what = document.createElement('strong'); what.textContent = `${denver(tap.ms).slice(11)} \u00b7 ${TRUCKS[tap.kind] || tap.kind}`;
+        const veh = pairedVehicle(tap);
+        const what = document.createElement('strong'); what.textContent = `${denver(tap.ms).slice(11)} \u00b7 ${TRUCKS[tap.kind] || tap.kind}` + (veh ? ` \u00b7 with ${TRUCKS[veh.kind] || veh.kind} at ${denver(veh.ms).slice(11)}` : '');
+        if (veh) { line.dataset.after = String(veh.ms); what.dataset.base = `${denver(tap.ms).slice(11)} \u00b7 ${TRUCKS[tap.kind] || tap.kind}`; }
         const label = document.createElement('label'); label.className = 'rev';
         const box = document.createElement('input'); box.type = 'checkbox'; box.checked = tap.others === true;
         box.addEventListener('change', () => { tap.others = box.checked; save(); });
         label.appendChild(box); label.appendChild(document.createTextNode('Others close by'));
         const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Remove';
         del.setAttribute('aria-label', `Remove ${what.textContent}`);
-        del.addEventListener('click', () => { session.taps.splice(session.taps.indexOf(tap), 1); line.remove(); save(); count(); });
+        del.addEventListener('click', () => {
+            session.taps.splice(session.taps.indexOf(tap), 1); line.remove();
+            document.querySelectorAll(`#log .tap[data-after="${tap.ms}"] strong`).forEach(w => { w.textContent = w.dataset.base; });   // its notices no longer name a vehicle
+            save(); count();
+        });
         if (NOTICES.includes(tap.kind)) line.append(what, del); else line.append(what, label, del);   // 'Others close by' is about vehicles
         insertByTime(line, tap.ms);
     }
@@ -259,7 +268,12 @@
         if (!running()) return;
         const ms = Date.now(), last = session.taps[session.taps.length - 1];
         if (last && last.kind === kind && ms - last.ms < DOUBLE_TAP_MS) return;     // a double tap, not a second vehicle
-        const tap = { ms, kind, others: false }; session.taps.push(tap);
+        const tap = { ms, kind, others: false };
+        if (PAIRED.includes(kind)) {                                    // link to the latest vehicle tap within PAIR_MS, if any
+            const veh = session.taps.slice().reverse().find(t => !NOTICES.includes(t.kind));
+            if (veh && ms - veh.ms <= PAIR_MS) tap.after = veh.ms;
+        }
+        session.taps.push(tap);
         addTap(tap); save(); count(); toast(`Logged ${TRUCKS[kind].toLowerCase()} at ${denver(ms).slice(11)}`);
         if (navigator.vibrate) navigator.vibrate(25);
         keepAwake();
@@ -440,12 +454,12 @@
         save(); render(); pollOnce().then(schedulePoll);
     }
     function csv() {
-        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close';
+        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close,paired_vehicle,paired_vehicle_utc';
         const start = new Date(session.start).toISOString(), end = session.end ? new Date(session.end).toISOString() : '';
         const line = (ms, rest) => [start, end, clean(session.station), new Date(ms).toISOString(), denver(ms)].concat(rest).join(',');
-        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind, r.exhaust, r.rev ? 'yes' : '', '']) }));
+        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind, r.exhaust, r.rev ? 'yes' : '', '', '', '']) }));
         // a tapped truck or bus: class 'tap', the time it was tapped, no readings
-        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '']) }));
+        const taps = session.taps.map(t => { const v = pairedVehicle(t); return { ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '', v ? v.kind : '', v ? new Date(v.ms).toISOString() : '']) }; });
         return [head].concat(rows.concat(taps).sort((a, b) => a.ms - b.ms).map(r => r.text)).join('\n') + '\n';
     }
     const logged = () => session.rows.length + session.taps.length;
