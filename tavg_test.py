@@ -22,13 +22,14 @@ to 125 ms. Restart the monitor afterwards: it also sets 125 ms every time it sta
 """
 import argparse
 import math
+import os
 import struct
 import subprocess
 import sys
 import time
 import wave
 
-ADDRESS = 0x48
+ADDRESS = 0x48   # replaced below by I2C_ADDRESS / I2C_BUS from the environment or the .env next to this file
 BUS_NUM = 1
 REG_VERSION = 0x00
 REG_TAVG_H, REG_TAVG_L = 0x07, 0x08
@@ -142,14 +143,38 @@ def analyse(rows, band_idx, interval):
     return res
 
 
+def _env_value(name):
+    """A setting from the environment, else from the .env file next to this script (quotes stripped)."""
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    return line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return None
+
+
 def main():
+    global ADDRESS, BUS_NUM
+    ADDRESS = int(_env_value("I2C_ADDRESS") or str(ADDRESS), 0)
+    BUS_NUM = int(_env_value("I2C_BUS") or str(BUS_NUM), 0)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tavg", default="125,62,31", help="averaging times to try, ms (default 125,62,31)")
     ap.add_argument("--interval", type=float, default=0.05, help="seconds between band reads (default 0.05 = 20 a second)")
     ap.add_argument("--band-hz", type=float, default=80, help="band to follow (default 80)")
     ap.add_argument("--make-tone", metavar="FILE", help="write the test tone file and stop")
+    ap.add_argument("--address", help="sensor I2C address, e.g. 0x49 (default: I2C_ADDRESS from .env, else 0x48)")
+    ap.add_argument("--bus", type=int, help="I2C bus number (default: I2C_BUS from .env, else 1)")
     ap.add_argument("--force", action="store_true", help="run even if the monitor service is running (it will clash)")
     args = ap.parse_args()
+    if args.address:
+        ADDRESS = int(args.address, 0)
+    if args.bus is not None:
+        BUS_NUM = args.bus
     if args.make_tone:
         make_tone(args.make_tone)
         return
@@ -161,7 +186,11 @@ def main():
     band_idx = BAND_HZ.index(args.band_hz)
     bus = smbus2.SMBus(BUS_NUM)
     try:
-        version = bus.read_byte_data(ADDRESS, REG_VERSION)
+        try:
+            version = bus.read_byte_data(ADDRESS, REG_VERSION)
+        except OSError as exc:
+            sys.exit(f"No answer from the sensor at 0x{ADDRESS:02X} on I2C bus {BUS_NUM} ({exc}). "
+                     f"Check where it is with: sudo i2cdetect -y {BUS_NUM}  then run again with --address 0x..")
         if version != VERSION_OCT:
             sys.exit(f"Sensor VERSION is 0x{version:02X}, not the Oct (0xAD): this test is for the Oct sensor.")
         seconds = len(STEPS) * STEP_S + 2
