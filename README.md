@@ -117,9 +117,9 @@ its device token and its `.env`. A copied card would share all of those with the
    **Pulse numbers (optional, needs the Oct bands above):** add `OCT_PULSE=1` to measure the thumping of loud vehicles. While a
    pass is loud the meter reads the 63-160 Hz bands about 40 times a second and stores five numbers with the pass: `pulse_hz` (the
    strongest rate of beating, 2 to 16 a second), `pulse_db` (its swing), `pulse_share` (how regular it is, 0 to 1), `pulse_s` and
-   `pulse_spec` (the whole beating spectrum, 57 numbers). The raw readings are not stored. It sets the sensor's averaging time to
+   `pulse_spec` (the whole beating spectrum, 57 numbers), plus `pulse_peak`: the raw readings (times and levels) of the pass's loudest 4 seconds, about 1 KB, so a vehicle inside a blended pass can be measured on its own. The rest of the raw readings are not stored. It sets the sensor's averaging time to
    31 ms (`OCT_PULSE_TAVG_MS`, 16 to 125) instead of 125 ms, which also changes the band levels and may change dBA/dBC, so use it on a
-   research meter only. Run `pass_pulse.sql` in Supabase first (mhnp-db-open), or the numbers are dropped on upload. `pulse.py`
+   research meter only. Run `pass_pulse.sql` and `pass_pulse_peak.sql` in Supabase first (mhnp-db-open), or the numbers are dropped on upload. `pulse.py`
    has the definitions. The log's "Oct band recording on" line says the averaging time in use.
    **Night pass floor (optional):** `PASS_FLOOR_NIGHT_DBA=62` (and optionally `PASS_FLOOR_NIGHT_DBC`) lowers the pass floor from 22:00 to
    06:00 local time (`PASS_NIGHT_START_HOUR`, `PASS_NIGHT_END_HOUR`) so the ordinary traffic is recorded overnight, when most passes
