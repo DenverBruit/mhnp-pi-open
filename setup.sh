@@ -684,7 +684,7 @@ fi
 
 echo "=== 9. Enabling and Starting Service ==="
 MISSING=()
-for f in main.py siren_detector.py denver_311.py; do
+for f in main.py pulse.py siren_detector.py denver_311.py; do
     [ -f "$TARGET_DIR/$f" ] || MISSING+=("$f")
 done
 sudo systemctl daemon-reload

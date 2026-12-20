@@ -58,8 +58,22 @@ Environment (systemd unit or .env next to this file)
                                    oct_band_series.sql must be run in Supabase first, or the series is dropped on upload). About 3 KB
                                    per event. Passes that are not events keep their two peak band sets only. Set OCT_SERIES=all to keep
                                    the series of every pass (about 3 KB each, and most passes are not events: it can fill the database).
+    OCT_PULSE                      default 0 (off). Needs OCT_BANDS on (an Oct sensor). While a pass is loud, read the 63-160 Hz bands about 40
+                                   times a second and store the pulse numbers of the pass: pulse_hz (strongest rate of beating, 2 to 16 a
+                                   second), pulse_db (its swing), pulse_share (how regular, 0 to 1), pulse_s and pulse_spec (57 swings,
+                                   the whole beating spectrum). pass_pulse.sql must be run in Supabase first, or they are dropped on upload.
+                                   Sets the sensor's averaging time to OCT_PULSE_TAVG_MS (default 31, allowed 16 to 125) instead of 125 ms:
+                                   this also changes the 27 band levels, and dBA/dBC may differ from a 125 ms meter (the Oct's fast dBA/dBC
+                                   registers may follow it), so use it on a research meter only. Raw readings are not stored.
     PASS_FLOOR_DBA / PASS_FLOOR_DBC   default 75 / 85: a pass is logged once dBA or dBC reaches this. Same rules as events otherwise
                                    (EPISODE_* settings: one record per sound, a new record when a second vehicle comes along).
+    PASS_FLOOR_NIGHT_DBA / PASS_FLOOR_NIGHT_DBC   default unset (off). A lower pass floor for the night hours only, e.g.
+                                   PASS_FLOOR_NIGHT_DBA=62 records the ordinary traffic overnight, when most passes are a single vehicle,
+                                   and leaves the day floors alone (a low floor by day merges several vehicles into one pass). Unset
+                                   one of the two and that scale keeps its day floor. Used as set: not moved by the distance adjustment.
+                                   Only passes: events and counts do not change. The log's startup line says the night floors.
+    PASS_NIGHT_START_HOUR / PASS_NIGHT_END_HOUR   default 22 / 6: the night hours, 24-hour clock, local time (STATION_TZ). No restart is
+                                   needed when the floor changes at 22:00 or 06:00: it is decided for every second.
     EVENT_BASELINE_SECONDS         default 10: each event also records the median dBA and dBC of the quiet seconds just before it
                                    (base_dba / base_dbc), so dBA - base_dba shows whether dBA rose with the event. A passing
                                    vehicle raises dBA at least a little; wind on the microphone mostly raises dBC alone.
@@ -143,6 +157,8 @@ import requests
 import smbus2
 from dotenv import load_dotenv
 
+import pulse as pulse_mod   # OCT_PULSE: the pulse numbers of a pass (pulse.py, next to this file)
+
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")  # real environment variables win over .env
 
@@ -193,8 +209,19 @@ OCT_BANDS = os.getenv("OCT_BANDS", "1").strip().lower() in ("1", "true", "yes", 
 _OCT_SERIES_RAW = os.getenv("OCT_SERIES", "0").strip().lower()
 OCT_SERIES = _OCT_SERIES_RAW in ("1", "true", "yes", "on", "all")   # also needs OCT_BANDS
 OCT_SERIES_ALL = _OCT_SERIES_RAW == "all"                           # "all": keep the series of every pass, not only events
+OCT_PULSE = os.getenv("OCT_PULSE", "0").strip().lower() in ("1", "true", "yes", "on")   # also needs OCT_BANDS (an Oct sensor)
+OCT_PULSE_TAVG_MS = max(16, min(125, int(float(os.getenv("OCT_PULSE_TAVG_MS", 31)))))   # sensor averaging time while OCT_PULSE is on
+OCT_PULSE_STEP_S = 0.025       # seconds between pulse readings (about 40 a second, each read takes a few milliseconds)
 PASS_FLOOR_DBA = float(os.getenv("PASS_FLOOR_DBA", 75.0))
 PASS_FLOOR_DBC = float(os.getenv("PASS_FLOOR_DBC", 85.0))
+# A lower pass floor for the night hours only (research: at night most passes are one vehicle, so the ordinary traffic can be
+# recorded without several vehicles merging into one pass). Unset = off. Used exactly as set (never moved by the distance adjustment).
+_night_dba = os.getenv("PASS_FLOOR_NIGHT_DBA", "").strip()
+PASS_FLOOR_NIGHT_DBA = float(_night_dba) if _night_dba else None
+_night_dbc = os.getenv("PASS_FLOOR_NIGHT_DBC", "").strip()
+PASS_FLOOR_NIGHT_DBC = float(_night_dbc) if _night_dbc else None    # None: the night dBC floor is the day one
+PASS_NIGHT_START_HOUR = int(float(os.getenv("PASS_NIGHT_START_HOUR", 22))) % 24   # local time (STATION_TZ), 24-hour clock
+PASS_NIGHT_END_HOUR = int(float(os.getenv("PASS_NIGHT_END_HOUR", 6))) % 24
 PASS_UPLOAD_SECONDS = MINUTE_UPLOAD_SECONDS
 PASS_BATCH_MAX = 200           # passes per upload request (the database accepts up to 500)
 HEARTBEAT_SECONDS = max(1.0, float(os.getenv("HEARTBEAT_SECONDS", 15)))
@@ -260,6 +287,7 @@ REG_PAGE = 0x63
 REG_BANDS = 0x64
 N_BANDS = 27
 OCT_TAVG_MS = 125
+PULSE_BAND_FIRST, PULSE_BANDS = 5, 5   # OCT_PULSE reads bands 5 to 9 (63, 80, 100, 125, 160 Hz): one 10-byte block
 SCRATCH_MARKER = 0x5A  # written to REG_SCRATCH after every successful open; anything else read back later means the sensor reset
 RESET_CLEAR_STATS = 0x1E  # reset peak, over/under counters, history, min/max (not a full reset)
 SAMPLES_PER_WINDOW = 4  # 4 x 250 ms = 1 s window
@@ -500,6 +528,10 @@ class DistanceTrigger:
                      "%.1f; passes from %.1f dBA / %.1f dBC%s", d, DECIBEL_THRESHOLD, BASE_LIMITS["DECIBEL_THRESHOLD"],
                      REFERENCE_DISTANCE_FT, LF_FLOOR_DB, PASS_FLOOR_DBA, PASS_FLOOR_DBC,
                      " (event limits pinned in .env)" if EVENT_LIMITS_PINNED else "")
+            if PASS_FLOOR_NIGHT_DBA is not None or PASS_FLOOR_NIGHT_DBC is not None:
+                log.info("Night passes (%02d:00 to %02d:00 local) from %s dBA / %s dBC", PASS_NIGHT_START_HOUR, PASS_NIGHT_END_HOUR,
+                         PASS_FLOOR_DBA if PASS_FLOOR_NIGHT_DBA is None else PASS_FLOOR_NIGHT_DBA,
+                         PASS_FLOOR_DBC if PASS_FLOOR_NIGHT_DBC is None else PASS_FLOOR_NIGHT_DBC)
 
     def update_from_station(self, row: dict | None) -> None:
         """Called with the station lookup's "station" row."""
@@ -779,9 +811,25 @@ minute_agg = MinuteAggregator()
 # =============================================================================
 # PASS LOG: every loud pass, including the ones just under the event rules (research only)
 # =============================================================================
-def pass_level(dba: float, dbc: float, relax_db: float = 0.0) -> bool:
-    """True when a second is loud enough to belong to a logged pass (dBA or dBC at or over its floor, less relax_db)."""
-    return dba >= PASS_FLOOR_DBA - relax_db or dbc >= PASS_FLOOR_DBC - relax_db
+def pass_floors(epoch: float | None = None) -> tuple[float, float]:
+    """(dBA floor, dBC floor) for logging a pass at this moment (epoch seconds, default now): the usual floors, or the night
+    floors (PASS_FLOOR_NIGHT_DBA / _DBC) between PASS_NIGHT_START_HOUR and PASS_NIGHT_END_HOUR local time, when those are set."""
+    if PASS_FLOOR_NIGHT_DBA is None and PASS_FLOOR_NIGHT_DBC is None:
+        return PASS_FLOOR_DBA, PASS_FLOOR_DBC
+    hour = datetime.fromtimestamp(time.time() if epoch is None else epoch, tz=STATION_TZ).hour
+    a, b = PASS_NIGHT_START_HOUR, PASS_NIGHT_END_HOUR
+    night = (a <= hour < b) if a < b else (hour >= a or hour < b) if a > b else False
+    if not night:
+        return PASS_FLOOR_DBA, PASS_FLOOR_DBC
+    return (PASS_FLOOR_DBA if PASS_FLOOR_NIGHT_DBA is None else PASS_FLOOR_NIGHT_DBA,
+            PASS_FLOOR_DBC if PASS_FLOOR_NIGHT_DBC is None else PASS_FLOOR_NIGHT_DBC)
+
+
+def pass_level(dba: float, dbc: float, relax_db: float = 0.0, epoch: float | None = None) -> bool:
+    """True when a second is loud enough to belong to a logged pass (dBA or dBC at or over its floor, less relax_db). The floors
+    are those in force at epoch (default now): see pass_floors."""
+    fa, fc = pass_floors(epoch)
+    return dba >= fa - relax_db or dbc >= fc - relax_db
 
 
 class PassTracker:
@@ -803,11 +851,14 @@ class PassTracker:
         self.active = False
         self.series = []                                  # Oct band readings of the open pass (OCT_SERIES), else empty
         self.series_max = int(max_seconds * 4) + 8        # a pass is at most max_seconds long: four readings a second, plus slack
+        self.pulse = []                                   # (monotonic seconds, 63-160 Hz level dB) of the open pass (OCT_PULSE), else empty
+        self.pulse_max = int(max_seconds * 45) + 50       # about 40 a second for at most max_seconds, plus slack
 
     def reset(self) -> None:
         """Forget everything (used while the clock isn't set, so no row carries a wrong time)."""
         self.active = False
         self.series = []
+        self.pulse = []
         self.recent.clear()
 
     def _series_add(self, epoch, readings) -> None:
@@ -821,7 +872,15 @@ class PassTracker:
                 break
             self.series.append([base + i] + list(levels))
 
-    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None, readings=None):
+    def _pulse_add(self, pulse) -> None:
+        """OCT_PULSE: keep this second's pulse readings, (monotonic seconds, level dB) each. Stops quietly at pulse_max."""
+        if not OCT_PULSE or not pulse:
+            return
+        room = self.pulse_max - len(self.pulse)
+        if room > 0:
+            self.pulse.extend(pulse[:room])
+
+    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None, readings=None, pulse=None):
         """pa: the second's reading with the highest dBA, as (dBA, dBC); pc: its reading with the highest dBC; zmax: the
         second's highest dBZ reading (or None); bands_a / bands_c: the Oct's 27 band levels read with pa / pc (or None); readings:
         every band reading of this second (for OCT_SERIES)."""
@@ -842,6 +901,8 @@ class PassTracker:
         self.max_z, self.energy_z, self.z_missing = zmax, 0.0, False   # dBZ (research only; never decides the pass)
         self.series = []
         self._series_add(epoch, readings)
+        self.pulse = []
+        self._pulse_add(pulse)
         self.quiet, self.windows = 0, 1
         self.peak_level = self.valley_level = max(dba, dbc)
 
@@ -871,14 +932,22 @@ class PassTracker:
         # dBZ sound exposure only when every second of the pass had a dBZ reading (otherwise it would undercount)
         if self.energy_z > 0 and not self.z_missing:
             row["lze"] = round(10 * math.log10(self.energy_z), 2)
+        # OCT_PULSE: how fast, how deep and how regular the low-frequency beating was (pulse.py); none for a pass too short to tell
+        if self.pulse:
+            try:
+                row.update(pulse_mod.analyse(self.pulse) or {})
+            except Exception:
+                log.exception("Pulse analysis error")   # research only: never let it lose the pass
         self.active = False
         self.series = []
+        self.pulse = []
         return row
 
-    def update(self, epoch, samples, event_cls, leq=None, zs=None, bands=None):
+    def update(self, epoch, samples, event_cls, leq=None, zs=None, bands=None, pulse=None):
         """Feed one second: its quarter-second (dBA, dBC) readings, the event class of that second (or None), its
         (LAeq, LCeq), and its valid quarter-second dBZ readings (research only). bands (research only, Oct): a list as long as
-        samples, each item the 27 band levels read with that sample or None. Returns the passes this second closed."""
+        samples, each item the 27 band levels read with that sample or None. pulse (research only, OCT_PULSE): this second's
+        (monotonic seconds, 63-160 Hz level) readings, about 40 of them. Returns the passes this second closed."""
         closed = []
         if not samples:
             return closed
@@ -891,14 +960,14 @@ class PassTracker:
                     else None)
         dba, dbc = pa[0], pc[1]
         zmax = max(zs) if zs else None
-        loud = pass_level(dba, dbc)
+        loud = pass_level(dba, dbc, 0.0, epoch)
         if self.active and epoch - self.last_epoch > self.gap_seconds:
             closed.append(self._close("gap"))
         if self.active and epoch - self.start_epoch >= self.max_seconds:
             closed.append(self._close("max_length"))
         if not self.active:
             if loud:
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse)
             else:
                 self.recent.append((epoch, dba, dbc))
         else:
@@ -906,10 +975,11 @@ class PassTracker:
             self.last_epoch = epoch
             if loud and self.peak_level - self.valley_level >= self.drop_db and level - self.valley_level >= self.rise_db:
                 closed.append(self._close("split"))
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse)
             else:
                 self._series_add(epoch, readings)
-                if loud or pass_level(dba, dbc, self.hysteresis_db):
+                self._pulse_add(pulse)
+                if loud or pass_level(dba, dbc, self.hysteresis_db, epoch):
                     self.quiet = 0
                     self.windows += 1
                     self.last_sound_epoch = epoch
@@ -2134,10 +2204,12 @@ class SoundSensor:
         """Oct only: the normal register page, and the 125 ms averaging time for the band levels (TAVG falls back to 1000 ms
         after any reset, so this runs on every open). A failure is logged and bands are simply not read: it never fails an open."""
         try:
+            tavg = OCT_PULSE_TAVG_MS if OCT_PULSE else OCT_TAVG_MS   # OCT_PULSE: a short average, so fast beating is not smoothed away
             bus.write_byte_data(self.address, REG_PAGE, 0)
-            bus.write_byte_data(self.address, REG_TAVG_H, (OCT_TAVG_MS >> 8) & 0xFF)   # high byte first
-            bus.write_byte_data(self.address, REG_TAVG_L, OCT_TAVG_MS & 0xFF)
-            log.info("Oct band recording on: sensor averaging time set to %d ms.", OCT_TAVG_MS)
+            bus.write_byte_data(self.address, REG_TAVG_H, (tavg >> 8) & 0xFF)   # high byte first
+            bus.write_byte_data(self.address, REG_TAVG_L, tavg & 0xFF)
+            log.info("Oct band recording on: sensor averaging time set to %d ms%s.", tavg,
+                     " (OCT_PULSE: pulse numbers are measured, and the dBA/dBC levels may differ from a 125 ms meter)" if OCT_PULSE else "")
         except OSError as exc:
             log.warning("Could not set up the Oct band page (%s); bands are recorded only if a later open works.", exc)
 
@@ -2238,6 +2310,29 @@ class SoundSensor:
             return None
         self.last_bands_fail = None
         return [round(v, 1) for v in levels]
+
+    def read_pulse(self) -> float | None:
+        """OCT_PULSE: the level, in dB, of the 63-160 Hz bands together (power sum of five bands, one 10-byte block read from the
+        band page), or None. The page is always put back to 0. All or nothing: one invalid band throws the reading away.
+        Research only: a failure here never touches the dBA/dBC readings."""
+        if not self.bands_on:
+            return None
+        bus = self.bus
+        try:
+            try:
+                bus.write_byte_data(self.address, REG_PAGE, 1)
+                raw = list(bus.read_i2c_block_data(self.address, REG_BANDS + 2 * PULSE_BAND_FIRST, 2 * PULSE_BANDS))
+            finally:
+                bus.write_byte_data(self.address, REG_PAGE, 0)
+        except OSError as exc:
+            self.last_bands_fail = f"I2C error: {exc}"
+            return None
+        if len(raw) != 2 * PULSE_BANDS:
+            return None
+        levels = [self._decode(raw[2 * i], raw[2 * i + 1]) for i in range(PULSE_BANDS)]
+        if any(v is None for v in levels):
+            return None
+        return pulse_mod.power_sum_db(levels)
 
 
 def scan_i2c(bus_num: int) -> list[int] | None:
@@ -2550,6 +2645,7 @@ def sensor_loop() -> None:
         samples = []  # (dBA, dBC) pairs, each from a single I2C read
         zs = []       # dBZ of those same reads, where valid (research only: minute summaries and passes)
         bands = []    # one item per sample: the Oct's 27 band levels read right after it, or None (research only)
+        pulse = []    # OCT_PULSE: (monotonic seconds, 63-160 Hz level) readings, about 40 a second while the sound is loud
         for i in range(SAMPLES_PER_WINDOW):
             reading = sensor.read_fast()
             if reading:
@@ -2561,6 +2657,19 @@ def sensor_loop() -> None:
                 z = calibration.apply_z(getattr(sensor, "last_z", None))
                 if z is not None:
                     zs.append(z)
+                # OCT_PULSE: for the rest of this quarter second, read the low bands about every 25 ms (only while loud enough for a pass)
+                if OCT_PULSE and PASS_LOG and getattr(sensor, "bands_on", False) and pass_level(*samples[-1], EPISODE_HYSTERESIS_DB):
+                    slot_end = window_start + 0.25 * (i + 1)
+                    while True:
+                        now_m = time.monotonic()
+                        if now_m >= slot_end - 0.005:
+                            break
+                        level = sensor.read_pulse()
+                        if level is not None:
+                            pulse.append((now_m, round(level, 2)))
+                        wait = min(slot_end, now_m + OCT_PULSE_STEP_S) - time.monotonic()
+                        if wait > 0:
+                            time.sleep(wait)
             delay = window_start + 0.25 * (i + 1) - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
@@ -2616,7 +2725,7 @@ def sensor_loop() -> None:
         if PASS_LOG:
             if synced:
                 try:
-                    for row in pass_tracker.update(now.timestamp(), samples, event_class, leq, zs, bands):
+                    for row in pass_tracker.update(now.timestamp(), samples, event_class, leq, zs, bands, pulse):
                         log_pass(row)
                 except Exception:
                     log.exception("Pass log error")   # research only: never let it stop the sensor loop
