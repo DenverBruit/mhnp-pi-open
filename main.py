@@ -67,6 +67,13 @@ Environment (systemd unit or .env next to this file)
                                    registers may follow it), so use it on a research meter only. Raw readings are not stored.
     PASS_FLOOR_DBA / PASS_FLOOR_DBC   default 75 / 85: a pass is logged once dBA or dBC reaches this. Same rules as events otherwise
                                    (EPISODE_* settings: one record per sound, a new record when a second vehicle comes along).
+    PASS_FLOOR_NIGHT_DBA / PASS_FLOOR_NIGHT_DBC   default unset (off). A lower pass floor for the night hours only, e.g.
+                                   PASS_FLOOR_NIGHT_DBA=62 records the ordinary traffic overnight, when most passes are a single vehicle,
+                                   and leaves the day floors alone (a low floor by day merges several vehicles into one pass). Unset
+                                   one of the two and that scale keeps its day floor. Used as set: not moved by the distance adjustment.
+                                   Only passes: events and counts do not change. The log's startup line says the night floors.
+    PASS_NIGHT_START_HOUR / PASS_NIGHT_END_HOUR   default 22 / 6: the night hours, 24-hour clock, local time (STATION_TZ). No restart is
+                                   needed when the floor changes at 22:00 or 06:00: it is decided for every second.
     EVENT_BASELINE_SECONDS         default 10: each event also records the median dBA and dBC of the quiet seconds just before it
                                    (base_dba / base_dbc), so dBA - base_dba shows whether dBA rose with the event. A passing
                                    vehicle raises dBA at least a little; wind on the microphone mostly raises dBC alone.
@@ -207,6 +214,14 @@ OCT_PULSE_TAVG_MS = max(16, min(125, int(float(os.getenv("OCT_PULSE_TAVG_MS", 31
 OCT_PULSE_STEP_S = 0.025       # seconds between pulse readings (about 40 a second, each read takes a few milliseconds)
 PASS_FLOOR_DBA = float(os.getenv("PASS_FLOOR_DBA", 75.0))
 PASS_FLOOR_DBC = float(os.getenv("PASS_FLOOR_DBC", 85.0))
+# A lower pass floor for the night hours only (research: at night most passes are one vehicle, so the ordinary traffic can be
+# recorded without several vehicles merging into one pass). Unset = off. Used exactly as set (never moved by the distance adjustment).
+_night_dba = os.getenv("PASS_FLOOR_NIGHT_DBA", "").strip()
+PASS_FLOOR_NIGHT_DBA = float(_night_dba) if _night_dba else None
+_night_dbc = os.getenv("PASS_FLOOR_NIGHT_DBC", "").strip()
+PASS_FLOOR_NIGHT_DBC = float(_night_dbc) if _night_dbc else None    # None: the night dBC floor is the day one
+PASS_NIGHT_START_HOUR = int(float(os.getenv("PASS_NIGHT_START_HOUR", 22))) % 24   # local time (STATION_TZ), 24-hour clock
+PASS_NIGHT_END_HOUR = int(float(os.getenv("PASS_NIGHT_END_HOUR", 6))) % 24
 PASS_UPLOAD_SECONDS = MINUTE_UPLOAD_SECONDS
 PASS_BATCH_MAX = 200           # passes per upload request (the database accepts up to 500)
 HEARTBEAT_SECONDS = max(1.0, float(os.getenv("HEARTBEAT_SECONDS", 15)))
@@ -513,6 +528,10 @@ class DistanceTrigger:
                      "%.1f; passes from %.1f dBA / %.1f dBC%s", d, DECIBEL_THRESHOLD, BASE_LIMITS["DECIBEL_THRESHOLD"],
                      REFERENCE_DISTANCE_FT, LF_FLOOR_DB, PASS_FLOOR_DBA, PASS_FLOOR_DBC,
                      " (event limits pinned in .env)" if EVENT_LIMITS_PINNED else "")
+            if PASS_FLOOR_NIGHT_DBA is not None or PASS_FLOOR_NIGHT_DBC is not None:
+                log.info("Night passes (%02d:00 to %02d:00 local) from %s dBA / %s dBC", PASS_NIGHT_START_HOUR, PASS_NIGHT_END_HOUR,
+                         PASS_FLOOR_DBA if PASS_FLOOR_NIGHT_DBA is None else PASS_FLOOR_NIGHT_DBA,
+                         PASS_FLOOR_DBC if PASS_FLOOR_NIGHT_DBC is None else PASS_FLOOR_NIGHT_DBC)
 
     def update_from_station(self, row: dict | None) -> None:
         """Called with the station lookup's "station" row."""
@@ -792,9 +811,25 @@ minute_agg = MinuteAggregator()
 # =============================================================================
 # PASS LOG: every loud pass, including the ones just under the event rules (research only)
 # =============================================================================
-def pass_level(dba: float, dbc: float, relax_db: float = 0.0) -> bool:
-    """True when a second is loud enough to belong to a logged pass (dBA or dBC at or over its floor, less relax_db)."""
-    return dba >= PASS_FLOOR_DBA - relax_db or dbc >= PASS_FLOOR_DBC - relax_db
+def pass_floors(epoch: float | None = None) -> tuple[float, float]:
+    """(dBA floor, dBC floor) for logging a pass at this moment (epoch seconds, default now): the usual floors, or the night
+    floors (PASS_FLOOR_NIGHT_DBA / _DBC) between PASS_NIGHT_START_HOUR and PASS_NIGHT_END_HOUR local time, when those are set."""
+    if PASS_FLOOR_NIGHT_DBA is None and PASS_FLOOR_NIGHT_DBC is None:
+        return PASS_FLOOR_DBA, PASS_FLOOR_DBC
+    hour = datetime.fromtimestamp(time.time() if epoch is None else epoch, tz=STATION_TZ).hour
+    a, b = PASS_NIGHT_START_HOUR, PASS_NIGHT_END_HOUR
+    night = (a <= hour < b) if a < b else (hour >= a or hour < b) if a > b else False
+    if not night:
+        return PASS_FLOOR_DBA, PASS_FLOOR_DBC
+    return (PASS_FLOOR_DBA if PASS_FLOOR_NIGHT_DBA is None else PASS_FLOOR_NIGHT_DBA,
+            PASS_FLOOR_DBC if PASS_FLOOR_NIGHT_DBC is None else PASS_FLOOR_NIGHT_DBC)
+
+
+def pass_level(dba: float, dbc: float, relax_db: float = 0.0, epoch: float | None = None) -> bool:
+    """True when a second is loud enough to belong to a logged pass (dBA or dBC at or over its floor, less relax_db). The floors
+    are those in force at epoch (default now): see pass_floors."""
+    fa, fc = pass_floors(epoch)
+    return dba >= fa - relax_db or dbc >= fc - relax_db
 
 
 class PassTracker:
@@ -925,7 +960,7 @@ class PassTracker:
                     else None)
         dba, dbc = pa[0], pc[1]
         zmax = max(zs) if zs else None
-        loud = pass_level(dba, dbc)
+        loud = pass_level(dba, dbc, 0.0, epoch)
         if self.active and epoch - self.last_epoch > self.gap_seconds:
             closed.append(self._close("gap"))
         if self.active and epoch - self.start_epoch >= self.max_seconds:
@@ -944,7 +979,7 @@ class PassTracker:
             else:
                 self._series_add(epoch, readings)
                 self._pulse_add(pulse)
-                if loud or pass_level(dba, dbc, self.hysteresis_db):
+                if loud or pass_level(dba, dbc, self.hysteresis_db, epoch):
                     self.quiet = 0
                     self.windows += 1
                     self.last_sound_epoch = epoch

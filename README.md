@@ -121,6 +121,9 @@ its device token and its `.env`. A copied card would share all of those with the
    31 ms (`OCT_PULSE_TAVG_MS`, 16 to 125) instead of 125 ms, which also changes the band levels and may change dBA/dBC, so use it on a
    research meter only. Run `pass_pulse.sql` in Supabase first (mhnp-db-open), or the numbers are dropped on upload. `pulse.py`
    has the definitions. The log's "Oct band recording on" line says the averaging time in use.
+   **Night pass floor (optional):** `PASS_FLOOR_NIGHT_DBA=62` (and optionally `PASS_FLOOR_NIGHT_DBC`) lowers the pass floor from 22:00 to
+   06:00 local time (`PASS_NIGHT_START_HOUR`, `PASS_NIGHT_END_HOUR`) so the ordinary traffic is recorded overnight, when most passes
+   are a single vehicle, while the day keeps the usual floors. No restart is needed at 22:00 or 06:00. Passes only: events do not change.
 3. **Raspberry Pi Connect.** If Imager didn't set it up, on the Pi run `rpi-connect on` and `rpi-connect signin` (Raspberry
    Pi OS Lite already includes the Lite version of Connect; don't install the full `rpi-connect` on it). Then run
    `sudo loginctl enable-linger mhnp` (`setup.sh` does this too). Without it Connect only starts after someone logs in at
