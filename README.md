@@ -115,9 +115,9 @@ its device token and its `.env`. A copied card would share all of those with the
    `OCT_SERIES=all` keeps the series of every pass instead. Run `oct_band_series.sql` in Supabase first
    (mhnp-db-open), or the series is dropped on upload. Meant for a research meter, not the whole network.
    **Pulse numbers (optional, needs the Oct bands above):** add `OCT_PULSE=1` to measure the thumping of loud vehicles. While a
-   pass is loud the meter reads the 63-160 Hz bands about 40 times a second and stores five numbers with the pass: `pulse_hz` (the
+   pass is loud the meter reads the 40-100 Hz bands (63-160 Hz until Dec 20 2026) about 40 times a second and stores five numbers with the pass: `pulse_hz` (the
    strongest rate of beating, 2 to 16 a second), `pulse_db` (its swing), `pulse_share` (how regular it is, 0 to 1), `pulse_s` and
-   `pulse_spec` (the whole beating spectrum, 57 numbers), plus `pulse_peak`: the raw readings (times and levels) of the pass's loudest 4 seconds, about 1 KB, so a vehicle inside a blended pass can be measured on its own. The rest of the raw readings are not stored. It sets the sensor's averaging time to
+   `pulse_spec` (the whole beating spectrum, 57 numbers), plus `pulse_peak`: the raw readings (times and levels) of the pass's loudest 4 seconds, about 1 KB, so a vehicle inside a blended pass can be measured on its own (`band_hz` in it names the bands; windows without it are 63-160 Hz). The rest of the raw readings are not stored. It sets the sensor's averaging time to
    31 ms (`OCT_PULSE_TAVG_MS`, 16 to 125) instead of 125 ms, which also changes the band levels and may change dBA/dBC, so use it on a
    research meter only. Run `pass_pulse.sql` and `pass_pulse_peak.sql` in Supabase first (mhnp-db-open), or the numbers are dropped on upload. `pulse.py`
    has the definitions. The log's "Oct band recording on" line says the averaging time in use.
