@@ -48,6 +48,7 @@
     .card h3 { margin: 0 0 8px; font-size: 1rem; font-variant-numeric: tabular-nums; }
     .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
     .choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .choices.one { grid-template-columns: minmax(0, 1fr); }
     .choices button { font: inherit; font-size: 0.95rem; font-weight: 700; line-height: 1.2; min-height: 52px; padding: 6px; color: #fff; background: #2c2c2c; border: 2px solid #5a5a5a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
     .choices button[aria-pressed="true"] { background: #00e676; border-color: #00e676; color: #000; }
     .rev { display: flex; gap: 10px; align-items: center; min-height: 44px; margin: 0; color: #f1f1f1; }
@@ -63,6 +64,7 @@
     .tap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; background: #1f2a33; border: 2px solid #3a4a58; border-radius: 12px; padding: 6px 12px; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
     .tap strong { flex: 1 1 12rem; font-size: 1rem; }
     .tap .rev { font-size: 0.95rem; }
+    .tap .choices { flex: 1 1 100%; margin: 4px 0 6px; }
     .tap button { font: inherit; font-size: 0.95rem; min-height: 44px; padding: 6px 12px; color: #fff; background: #333; border: 1px solid #6a6a6a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
     /* small screens: these come last on purpose, so they override the rules above */
     @media (max-width: 360px) { .live { padding: 8px 12px 10px; } .live-head { gap: 2px 8px; } .choices button { font-size: 0.9rem; } }
@@ -76,7 +78,7 @@
         <p class="lead">Sit or stand where you can see the road by the sensor and press <strong>Start session</strong>. Each time the monitor flags a loud sound, a card appears in the log. Say what it was and how the exhaust sounded.</p>
         <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). Each card asks one thing: how the exhaust sounded. If you are not sure, choose <strong>Can&rsquo;t tell</strong>. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
         <p class="lead">For any vehicle you want on the record (a motorcycle, a private vehicle, a bus or another large commercial vehicle), tap the matching button at the top of the screen as it passes the sensor, whether or not the monitor flags it. The cards do not ask what kind of vehicle it was; your tap does. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
-        <p class="lead">Tap <strong>Sounds modified</strong> if a vehicle&rsquo;s exhaust sounds modified, whether or not the monitor flagged it. Tap it within a few seconds of the vehicle; the time is what matches it to the readings later.</p>
+        <p class="lead">Each vehicle you tap gets its own line in the log with <strong>Sounds modified</strong> and <strong>Sounds stock</strong> buttons. Tap one when you can judge the exhaust, whether or not the monitor flagged the vehicle. If it is too far away to judge, leave both off. Tap again to clear an answer.</p>
         <p class="lead">Indoors, with the window closed, tap <strong>Noticed it indoors</strong> each time you notice a passing vehicle from inside the room. Tap by what you hear, without looking at the cards first, and keep the session running only while you are paying attention: a pass inside the session that you did not tap counts as not noticed.</p>
         <p class="lead">An event is 85 or more dBA, or dBC more than 15 dB above dBA with 85 or more on either.</p>
     </details>
@@ -124,8 +126,7 @@
           </div>
         </div>
         <div id="notice-buttons">
-          <div class="choices">
-            <button type="button" data-notice="sounds_modified" disabled>Sounds modified</button>
+          <div class="choices one">
             <button type="button" data-notice="noticed_indoors" disabled>Noticed it indoors</button>
           </div>
         </div>
@@ -149,6 +150,7 @@
 <script>
     const EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock', unsure: 'Can\u2019t tell' };
     const TRUCKS = { motorcycle: 'Motorcycle', car: 'Private vehicle', bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi', noticed_indoors: 'Noticed indoors', sounds_modified: 'Sounds modified', annoying: 'Annoying' };   // 'annoying' has no button now; it stays so a session saved earlier still shows and exports
+    const TAP_EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock' };   // optional: a vehicle too far away to judge is left unmarked
     const NOTICES = ['noticed_indoors', 'sounds_modified', 'annoying'];   // taps that name no vehicle: just a time, matched to the sensor's readings later   // box, delivery, utility
     const DOUBLE_TAP_MS = 2000;
     const SESSION_KEY = 'spotter-session-v2', STATION_KEY = 'spotter-station-v1', GUARD_MS = 400;
@@ -246,7 +248,8 @@
         const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Remove';
         del.setAttribute('aria-label', `Remove ${what.textContent}`);
         del.addEventListener('click', () => { session.taps.splice(session.taps.indexOf(tap), 1); line.remove(); save(); count(); });
-        if (NOTICES.includes(tap.kind)) line.append(what, del); else line.append(what, label, del);   // 'Others close by' is about vehicles
+        if (NOTICES.includes(tap.kind)) line.append(what, del);
+        else line.append(what, label, del, choiceRow(tap, 'exhaust', TAP_EXHAUST));   // 'Others close by' and the exhaust answer are about vehicles
         insertByTime(line, tap.ms);
     }
     function logTruck(kind) {
@@ -439,7 +442,7 @@
         const line = (ms, rest) => [start, end, clean(session.station), new Date(ms).toISOString(), denver(ms)].concat(rest).join(',');
         const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind || '', r.exhaust || '', r.rev ? 'yes' : '', '']) }));
         // a tapped truck or bus: class 'tap', the time it was tapped, no readings
-        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, '', '', t.others ? 'yes' : '']) }));
+        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, t.exhaust || '', '', t.others ? 'yes' : '']) }));
         return [head].concat(rows.concat(taps).sort((a, b) => a.ms - b.ms).map(r => r.text)).join('\n') + '\n';
     }
     const logged = () => session.rows.length + session.taps.length;
