@@ -63,6 +63,11 @@ if [ "$role" != "filer" ]; then
 if grep -Eq '^AUDIO_CAPTURE="?1' .env 2>/dev/null; then
   warn "AUDIO_CAPTURE=1: this meter saves and uploads numbers that describe each event's sound (never the audio). Fine on the project's own test meter; turn it off before a host install  (set AUDIO_CAPTURE=0 in .env, then sudo systemctl restart $SERVICE)"
 else ok "no sound-description capture (AUDIO_CAPTURE is off)"; fi
+if grep -Eq '^AUDIO_PASS_CAPTURE="?1' .env 2>/dev/null; then
+  warn "AUDIO_PASS_CAPTURE=1: this meter keeps numbers that describe the sound of every pass (never the audio) in pass_sound.jsonl on this Pi. Research only: turn it off and delete that file before a host install  (set AUDIO_PASS_CAPTURE=\"0\", then: rm -f pass_sound.jsonl)"
+elif [ -f pass_sound.jsonl ]; then
+  warn "pass_sound.jsonl is still on this Pi (numbers describing each pass's sound, never audio): delete it with: rm -f pass_sound.jsonl"
+else ok "no per-pass sound numbers (AUDIO_PASS_CAPTURE is off)"; fi
 if grep -Eq '^SAVE_CLIPS="?1' .env 2>/dev/null; then
   warn "SAVE_CLIPS=1 is still in .env: it does nothing now (audio clips were removed), so delete that line"
 fi
