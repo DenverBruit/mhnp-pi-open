@@ -236,6 +236,13 @@ Hosts are told no audio is ever saved. The code can't save audio at all (clip sa
 never turns it on, and `check_meter.sh` warns if it is on, or if an old `SAVE_CLIPS` line or `clips` folder is still on the Pi.
 Use it only on the project's own test meter, and run `check_meter.sh` before a meter goes to a host.
 
+`AUDIO_PASS_CAPTURE=1` (research, added Dec 21 2026) does the same kind of thing for *every pass*, not only events, and keeps it on the
+Pi: one line per pass in `pass_sound.jsonl` (never uploaded), made of the pass's own levels and numbers from the audio that ended at
+its loudest-dBC reading: a 2 Hz spectrum from 20 to 250 Hz, the strongest low line every 0.5 s, low/mid/high level tracks, and the
+27 third-octave levels. No audio, and none of the sound-model numbers that `AUDIO_CAPTURE` keeps. It needs the same sound model as the siren
+check, runs on its own thread (a slow Pi drops passes, never delays the meter), stops at `AUDIO_PASS_CAPTURE_MAX` (default 3000)
+passes, and `check_meter.sh` warns while it is on or while the file is still there. Test meter only; delete the file when done.
+
 ---
 
 ## If a meter is lost, stolen or retired

@@ -24,6 +24,11 @@ Environment (systemd unit or .env next to this file)
     AUDIO_CAPTURE                  1 = also save numbers describing each event's sound, to train a better vehicle classifier (default 0, off).
                                    Never the audio itself. See audio_samples.sql; turn it off again when you have enough.
     AUDIO_CAPTURE_MAX              most samples to keep in the local file (default 2000)
+    AUDIO_PASS_CAPTURE             1 = research: for EVERY pass (not just events) keep numbers describing the sound at the pass's loudest
+                                   dBC moment, in a local file only (pass_sound.jsonl, never uploaded): a 2 Hz spectrum from 20 to 250 Hz, the strongest
+                                   low line every 0.5 s, and low/mid/high level tracks. Numbers only, never the audio, and none of the sound-model
+                                   numbers that AUDIO_CAPTURE keeps. Default 0, off. Needs the sound model files, as the siren check does.
+    AUDIO_PASS_CAPTURE_MAX         most passes to keep in that file (default 3000); AUDIO_PASS_CAPTURE_FILE moves it
     LF_DELTA_THRESHOLD             default 15.0 (dB): low-frequency (LF) event when dBC - dBA is greater than this
     LF_FLOOR_DB                    default = DECIBEL_THRESHOLD: ...and dBA or dBC must be at least this
     EVENT_MODE                     'episode' (default): one record per noise event, up to EPISODE_MAX_SECONDS (a longer sound becomes consecutive
@@ -186,6 +191,9 @@ LF_DELTA_THRESHOLD = float(os.getenv("LF_DELTA_THRESHOLD", 15.0))
 AUDIO_CAPTURE = os.getenv("AUDIO_CAPTURE", "0") == "1"
 AUDIO_CAPTURE_MAX = int(os.getenv("AUDIO_CAPTURE_MAX", 2000))
 AUDIO_CAPTURE_FILE = Path(os.getenv("AUDIO_CAPTURE_FILE", "")) if os.getenv("AUDIO_CAPTURE_FILE") else None   # default: next to this file (set below)
+AUDIO_PASS_CAPTURE = os.getenv("AUDIO_PASS_CAPTURE", "0") == "1"   # research: sound numbers for every pass, local file only (see below)
+AUDIO_PASS_CAPTURE_MAX = int(os.getenv("AUDIO_PASS_CAPTURE_MAX", 3000))
+AUDIO_PASS_CAPTURE_FILE = Path(os.getenv("AUDIO_PASS_CAPTURE_FILE", "")) if os.getenv("AUDIO_PASS_CAPTURE_FILE") else None
 LF_FLOOR_DB = float(os.getenv("LF_FLOOR_DB", DECIBEL_THRESHOLD))
 ALERT_COOLDOWN_SECONDS = float(os.getenv("ALERT_COOLDOWN_SECONDS", 5))
 EVENT_MODE = os.getenv("EVENT_MODE", "episode").strip().lower()
@@ -857,12 +865,15 @@ class PassTracker:
         self.series_max = int(max_seconds * 4) + 8        # a pass is at most max_seconds long: four readings a second, plus slack
         self.pulse = []                                   # (monotonic seconds, 40-200 Hz level dB) of the open pass (OCT_PULSE), else empty
         self.pulse_max = int(max_seconds * 45) + 50       # about 40 a second for at most max_seconds, plus slack
+        self.capture = None                               # AUDIO_PASS_CAPTURE: called as capture(row, audio) when a pass closes; None = off
+        self.audio_c = None                               # the audio that ended at the pass's loudest-dBC reading (only kept while capture is on)
 
     def reset(self) -> None:
         """Forget everything (used while the clock isn't set, so no row carries a wrong time)."""
         self.active = False
         self.series = []
         self.pulse = []
+        self.audio_c = None
         self.recent.clear()
 
     def _series_add(self, epoch, readings) -> None:
@@ -884,7 +895,7 @@ class PassTracker:
         if room > 0:
             self.pulse.extend(pulse[:room])
 
-    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None, readings=None, pulse=None):
+    def _open(self, epoch, pa, pc, cls, zmax=None, bands_a=None, bands_c=None, readings=None, pulse=None, snapshot=None):
         """pa: the second's reading with the highest dBA, as (dBA, dBC); pc: its reading with the highest dBC; zmax: the
         second's highest dBZ reading (or None); bands_a / bands_c: the Oct's 27 band levels read with pa / pc (or None); readings:
         every band reading of this second (for OCT_SERIES)."""
@@ -907,8 +918,19 @@ class PassTracker:
         self._series_add(epoch, readings)
         self.pulse = []
         self._pulse_add(pulse)
+        self.audio_c = self._take_audio(snapshot, epoch)
         self.quiet, self.windows = 0, 1
         self.peak_level = self.valley_level = max(dba, dbc)
+
+    def _take_audio(self, snapshot, epoch):
+        """AUDIO_PASS_CAPTURE: the audio that ended at this reading, or None (capture off, or the sound model is not ready)."""
+        if self.capture is None or snapshot is None:
+            return None
+        try:
+            return snapshot(epoch)
+        except Exception:
+            log.exception("Audio snapshot failed")   # research only: never let it lose the pass
+            return None
 
     def _close(self, reason):
         when = lambda e: iso_utc(datetime.fromtimestamp(e, tz=timezone.utc))
@@ -946,16 +968,23 @@ class PassTracker:
                     row["pulse_peak"] = peak
             except Exception:
                 log.exception("Pulse analysis error")   # research only: never let it lose the pass
+        if self.capture is not None and self.audio_c is not None:
+            try:
+                self.capture(row, self.audio_c)   # hands the audio to the capture thread; the row itself never carries it
+            except Exception:
+                log.exception("Pass sound capture error")
         self.active = False
         self.series = []
         self.pulse = []
+        self.audio_c = None
         return row
 
-    def update(self, epoch, samples, event_cls, leq=None, zs=None, bands=None, pulse=None):
+    def update(self, epoch, samples, event_cls, leq=None, zs=None, bands=None, pulse=None, snapshot=None):
         """Feed one second: its quarter-second (dBA, dBC) readings, the event class of that second (or None), its
         (LAeq, LCeq), and its valid quarter-second dBZ readings (research only). bands (research only, Oct): a list as long as
         samples, each item the 27 band levels read with that sample or None. pulse (research only, OCT_PULSE): this second's
-        (monotonic seconds, 40-200 Hz level) readings, about 40 of them. Returns the passes this second closed."""
+        (monotonic seconds, 40-200 Hz level) readings, about 40 of them. snapshot (AUDIO_PASS_CAPTURE): returns the audio that
+        ended at an epoch; taken at the pass's loudest-dBC reading. Returns the passes this second closed."""
         closed = []
         if not samples:
             return closed
@@ -975,7 +1004,7 @@ class PassTracker:
             closed.append(self._close("max_length"))
         if not self.active:
             if loud:
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse, snapshot)
             else:
                 self.recent.append((epoch, dba, dbc))
         else:
@@ -983,7 +1012,7 @@ class PassTracker:
             self.last_epoch = epoch
             if loud and self.peak_level - self.valley_level >= self.drop_db and level - self.valley_level >= self.rise_db:
                 closed.append(self._close("split"))
-                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse)
+                self._open(epoch, pa, pc, event_cls, zmax, ba, bc, readings, pulse, snapshot)
             else:
                 self._series_add(epoch, readings)
                 self._pulse_add(pulse)
@@ -998,6 +1027,8 @@ class PassTracker:
                             self.peak_a, self.bands_a = pa, ba
                         if pc[1] > self.peak_c[1]:
                             self.peak_c, self.bands_c = pc, bc
+                            if self.capture is not None:
+                                self.audio_c = self._take_audio(snapshot, epoch)
                         if zmax is not None and (self.max_z is None or zmax > self.max_z):
                             self.max_z = zmax
                         self.is_event = self.is_event or event_cls is not None
@@ -2733,7 +2764,7 @@ def sensor_loop() -> None:
         if PASS_LOG:
             if synced:
                 try:
-                    for row in pass_tracker.update(now.timestamp(), samples, event_class, leq, zs, bands, pulse):
+                    for row in pass_tracker.update(now.timestamp(), samples, event_class, leq, zs, bands, pulse, audio_snapshot):
                         log_pass(row)
                 except Exception:
                     log.exception("Pass log error")   # research only: never let it stop the sensor loop
@@ -2763,6 +2794,75 @@ capture_uploads = threading.BoundedSemaphore(4)  # at most four uploads in fligh
 
 def capture_file() -> Path:
     return AUDIO_CAPTURE_FILE or (BASE_DIR / "audio_samples.jsonl")
+
+
+# =============================================================================
+# PASS SOUND CAPTURE (AUDIO_PASS_CAPTURE=1): research, every pass, local file only
+# =============================================================================
+# Why: AUDIO_CAPTURE keeps sound numbers only for events, and most modified-exhaust passes are below the event limits. This keeps
+# numbers for every pass the pass tracker records: the audio that ended at the pass's loudest-dBC reading goes through
+# siren_detector.low_frequency_fingerprint (a 2 Hz spectrum from 20 to 250 Hz, the strongest low line every 0.5 s, low/mid/high level
+# tracks every 0.1 s, third-octave bands). Never the audio, none of the sound-model numbers, never uploaded: one line per pass in
+# pass_sound.jsonl next to this file (delete it when done). The work runs on its own thread so the sensor loop never waits for it.
+pass_sound_queue: queue.Queue = queue.Queue(maxsize=20)
+pass_sound_lock = threading.Lock()
+pass_sound_count = None   # lines in the file, counted once
+
+
+def pass_sound_file() -> Path:
+    return AUDIO_PASS_CAPTURE_FILE or (BASE_DIR / "pass_sound.jsonl")
+
+
+def build_pass_sound(row: dict, audio, station_id: str | None) -> dict | None:
+    """One line for pass_sound.jsonl: the pass's own numbers beside the sound numbers, or None when the audio is too short."""
+    import siren_detector as sdm
+    fp = sdm.low_frequency_fingerprint(audio)
+    if not fp:
+        return None
+    return {"station_id": station_id or "unassigned", "start_at": row["start_at"], "peak_at": row["peak_at"],
+            "max_dba": row["max_dba"], "max_dbc": row["max_dbc"], "dba_at_max_dbc": row["dba_at_max_dbc"],
+            "duration_s": row["duration_s"], "is_event": row["is_event"], "lowfreq": fp}
+
+
+def write_pass_sound(row: dict, audio) -> bool:
+    """Work out and append one line. Never raises."""
+    global pass_sound_count
+    try:
+        line = build_pass_sound(row, audio, state.station_id)
+        if line is None:
+            return False
+        with pass_sound_lock:
+            path = pass_sound_file()
+            if pass_sound_count is None:
+                pass_sound_count = sum(1 for _ in path.open("rb")) if path.exists() else 0
+            if pass_sound_count >= AUDIO_PASS_CAPTURE_MAX:
+                warn_throttled("pass-sound-full", "Pass sound capture is full (%d passes in %s); not saving more. Turn AUDIO_PASS_CAPTURE off, "
+                               "or raise AUDIO_PASS_CAPTURE_MAX.", pass_sound_count, path.name, every=3600)
+                return False
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, separators=(",", ":")) + "\n")
+            pass_sound_count += 1
+        return True
+    except Exception:
+        log.exception("Pass sound capture failed (the pass itself was logged normally)")
+        return False
+
+
+def capture_pass_sound(row: dict, audio) -> None:
+    """Called by the pass tracker when a pass closes. Hands the work to the capture thread; drops it if that thread is behind."""
+    try:
+        pass_sound_queue.put_nowait((dict(row), audio))
+    except queue.Full:
+        warn_throttled("pass-sound-busy", "Pass sound capture is behind; skipping a pass", every=600)
+
+
+def pass_sound_worker() -> None:
+    while True:
+        row, audio = pass_sound_queue.get()
+        try:
+            write_pass_sound(row, audio)
+        finally:
+            pass_sound_queue.task_done()
 
 
 def build_audio_sample(event: dict, result: dict | None, station_id: str | None) -> dict | None:
@@ -2854,6 +2954,14 @@ def init_siren_detector() -> None:
             siren_detector = SirenDetector(model_path=model_path)
         if not siren_detector.model_loaded:
             log.warning("YAMNet model not loaded; siren filtering disabled")
+        if AUDIO_PASS_CAPTURE:
+            if siren_detector.model_loaded and hasattr(siren_detector, "snapshot_audio"):
+                threading.Thread(target=pass_sound_worker, daemon=True, name="pass-sound").start()
+                pass_tracker.capture = capture_pass_sound
+                log.warning("AUDIO_PASS_CAPTURE is ON: saving numbers that describe each pass's sound (not the audio) to %s, on this Pi only.",
+                            pass_sound_file().name)
+            else:
+                log.warning("AUDIO_PASS_CAPTURE=1 but the sound model is not ready (or siren_detector.py is an older version): capture is OFF.")
         if os.getenv("SAVE_CLIPS", "0") == "1":
             log.warning("SAVE_CLIPS is set in .env, but saving audio clips was removed: no audio is recorded or saved. You can delete that line.")
     except Exception:
