@@ -174,6 +174,52 @@ def low_frequency_fingerprint(audio, rate=16000):
   }
 
 
+# ---- pulsing ("sputter"): how the loudness itself flutters, 2 to 125 times a second (research, AUDIO_PASS_CAPTURE only) ----
+# Why: listening studies link fast, regular pulsing of vehicle passes with annoyance beyond loudness (Klein and Marquis-Favre 2015:
+# "sputtering", 2 to 100 Hz). The 0.1 s level tracks above are too slow to see anything faster than 5 Hz.
+# How: take one frequency range, follow its loudness envelope, and ask how strongly that envelope moves at each rate.
+# Reading it: depth_db is the size of the flutter against the average envelope (0 = as large as the average, -20 = a tenth of it).
+# ANY noise flutters at random, so depth alone does not mean "pulsing"; prom_db (how far the strongest rate stands above the rates
+# around it) is what shows a regular beat. Not calibrated to any published "roughness" or "sputtering" number.
+MOD_SECONDS = 2.0                                                  # the last 2 s, which end at the pass's loudest dBC
+MOD_EDGES_HZ = (2, 4, 8, 16, 32, 64, 125)                          # six ranges of flutter rate
+MOD_RANGES_HZ = {'lf': (40.0, 250.0), 'mid': (250.0, 2000.0), 'hi': (2000.0, 7000.0)}   # the sound whose loudness is followed
+
+
+def pulsing(audio, rate=16000):
+  """Numbers (never audio) for how the loudness pulses: per sound range, flutter depth in six rate ranges and the strongest rate."""
+  n = int(MOD_SECONDS * rate)
+  x = np.asarray(audio, dtype=np.float32)[-n:]
+  if len(x) < n:
+    return None
+  spec = np.fft.fft(x - np.mean(x))
+  freqs = np.fft.fftfreq(n, 1.0 / rate)
+  win = np.hanning(n)
+  mod_freqs = np.fft.rfftfreq(n, 1.0 / rate)
+  out = {'seconds': MOD_SECONDS, 'edges_hz': list(MOD_EDGES_HZ)}
+  ramp = np.linspace(-1.0, 1.0, n)
+  for name, (lo, hi) in MOD_RANGES_HZ.items():
+    env = np.abs(np.fft.ifft(np.where((freqs >= lo) & (freqs < hi), 2.0 * spec, 0.0)))   # loudness envelope (analytic signal)
+    mean = float(np.mean(env))
+    if mean < 1e-7:
+      out[name] = None
+      continue
+    e = env / mean - 1.0
+    e = e - ramp * float(np.dot(ramp, e) / np.dot(ramp, ramp))                              # take out the slow rise or fall of the pass
+    e = e - np.average(e, weights=win)
+    power = 2.0 * np.abs(np.fft.rfft(e * win)) ** 2 / (n * float(np.sum(win ** 2)))      # sums to the envelope's mean square
+    depth = [round(10.0 * math.log10(float(power[(mod_freqs >= a) & (mod_freqs < b)].sum()) + 1e-9), 1)
+             for a, b in zip(MOD_EDGES_HZ[:-1], MOD_EDGES_HZ[1:])]
+    sel = np.where((mod_freqs >= MOD_EDGES_HZ[0]) & (mod_freqs < MOD_EDGES_HZ[-1]))[0]
+    line = np.convolve(power, np.ones(3), mode='same')                                     # a steady beat spreads over 3 bins
+    k = int(sel[np.argmax(line[sel])])
+    f0 = float(mod_freqs[k])
+    near = sel[(mod_freqs[sel] >= f0 / 2) & (mod_freqs[sel] <= f0 * 2) & (np.abs(mod_freqs[sel] - f0) > 1.5)]
+    out[name] = {'depth_db': depth, 'peak_hz': round(f0, 1),
+                 'prom_db': round(10.0 * math.log10((float(line[k]) + 1e-12) / (float(np.median(line[near])) + 1e-12)), 1) if len(near) else None}
+  return out
+
+
 def sound_summary(audio, rate=16000):
   """Level, clipping and octave-band shape of the last second of (un-normalised) audio. Numbers only."""
   x = np.asarray(audio, dtype=np.float32)[-rate:]

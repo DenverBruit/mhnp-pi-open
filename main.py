@@ -26,7 +26,7 @@ Environment (systemd unit or .env next to this file)
     AUDIO_CAPTURE_MAX              most samples to keep in the local file (default 2000)
     AUDIO_PASS_CAPTURE             1 = research: for EVERY pass (not just events) keep numbers describing the sound at the pass's loudest
                                    dBC moment, in a local file only (pass_sound.jsonl, never uploaded): a 2 Hz spectrum from 20 to 250 Hz, the strongest
-                                   low line every 0.5 s, and low/mid/high level tracks. Numbers only, never the audio, and none of the sound-model
+                                   low line every 0.5 s, low/mid/high level tracks, and how fast and how strongly the loudness pulses (2-125 Hz). Numbers only, never the audio, and none of the sound-model
                                    numbers that AUDIO_CAPTURE keeps. Default 0, off. Needs the sound model files, as the siren check does.
     AUDIO_PASS_CAPTURE_MAX         most passes to keep in that file (default 3000); AUDIO_PASS_CAPTURE_FILE moves it
     LF_DELTA_THRESHOLD             default 15.0 (dB): low-frequency (LF) event when dBC - dBA is greater than this
@@ -2802,7 +2802,7 @@ def capture_file() -> Path:
 # Why: AUDIO_CAPTURE keeps sound numbers only for events, and most modified-exhaust passes are below the event limits. This keeps
 # numbers for every pass the pass tracker records: the audio that ended at the pass's loudest-dBC reading goes through
 # siren_detector.low_frequency_fingerprint (a 2 Hz spectrum from 20 to 250 Hz, the strongest low line every 0.5 s, low/mid/high level
-# tracks every 0.1 s, third-octave bands). Never the audio, none of the sound-model numbers, never uploaded: one line per pass in
+# tracks every 0.1 s, third-octave bands) and siren_detector.pulsing (flutter of the loudness, 2-125 Hz). Never the audio, none of the sound-model numbers, never uploaded: one line per pass in
 # pass_sound.jsonl next to this file (delete it when done). The work runs on its own thread so the sensor loop never waits for it.
 pass_sound_queue: queue.Queue = queue.Queue(maxsize=20)
 pass_sound_lock = threading.Lock()
@@ -2821,7 +2821,8 @@ def build_pass_sound(row: dict, audio, station_id: str | None) -> dict | None:
         return None
     return {"station_id": station_id or "unassigned", "start_at": row["start_at"], "peak_at": row["peak_at"],
             "max_dba": row["max_dba"], "max_dbc": row["max_dbc"], "dba_at_max_dbc": row["dba_at_max_dbc"],
-            "duration_s": row["duration_s"], "is_event": row["is_event"], "lowfreq": fp}
+            "duration_s": row["duration_s"], "is_event": row["is_event"], "lowfreq": fp,
+            "pulsing": sdm.pulsing(audio) if hasattr(sdm, "pulsing") else None}   # None: under 2 s of audio, or an older siren_detector.py
 
 
 def write_pass_sound(row: dict, audio) -> bool:
