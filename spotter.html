@@ -60,6 +60,7 @@
     .trucks .muted { margin: 0 0 6px; font-size: 0.9rem; }
     .trucks .choices { margin: 0 0 6px; gap: 6px; }
     .trucks .choices button { font-size: 0.9rem; }
+    .ask { margin: 6px 0 4px; font-size: 0.9rem; color: #bbb; }
     .choices button:disabled { opacity: 0.45; cursor: default; }
     .tap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; background: #1f2a33; border: 2px solid #3a4a58; border-radius: 12px; padding: 6px 12px; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
     .tap strong { flex: 1 1 12rem; font-size: 1rem; }
@@ -76,8 +77,8 @@
     <h1>Spotter</h1>
     <details class="how"><summary>How this works</summary>
         <p class="lead">Sit or stand where you can see the road by the sensor and press <strong>Start session</strong>. Each time the monitor flags a loud sound, a card appears in the log. Say what it was and how the exhaust sounded.</p>
-        <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). Each card asks one thing: how the exhaust sounded. If you are not sure, choose <strong>Can&rsquo;t tell</strong>. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
-        <p class="lead">For any vehicle you want on the record (a motorcycle, a private vehicle, a bus or another large commercial vehicle), tap the matching button at the top of the screen as it passes the sensor, whether or not the monitor flags it. The cards do not ask what kind of vehicle it was; your tap does. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
+        <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). Each card asks two things: what made it, and how the exhaust sounded. For what made it, choose the vehicle you think set off the monitor, not just the closest one. If you are not sure, choose <strong>Can&rsquo;t tell</strong>; a guess is worse than no answer. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
+        <p class="lead">For any vehicle you want on the record (a motorcycle, a private vehicle, a bus or another large commercial vehicle), tap the matching button at the top of the screen as it passes the sensor, whether or not the monitor flags it. A tap says a vehicle passed; it does not say that vehicle set off the monitor. The card does that. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
         <p class="lead">Each vehicle you tap gets its own line in the log with <strong>Sounds modified</strong> and <strong>Sounds stock</strong> buttons. Tap one when you can judge the exhaust, whether or not the monitor flagged the vehicle. If it is too far away to judge, leave both off. Tap again to clear an answer.</p>
         <p class="lead">Indoors, with the window closed, tap <strong>Noticed it indoors</strong> each time you notice a passing vehicle from inside the room. Tap by what you hear, without looking at the cards first, and keep the session running only while you are paying attention: a pass inside the session that you did not tap counts as not noticed.</p>
         <p class="lead">An event is 85 or more dBA, or dBC more than 15 dB above dBA with 85 or more on either.</p>
@@ -148,6 +149,7 @@
 </main>
 
 <script>
+    const MADE = { private: 'Private vehicle', truck_bus: 'Truck or bus', unsure: 'Can\u2019t tell' };   // what set off the monitor; saved in the CSV's vehicle column on the event's own row
     const EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock', unsure: 'Can\u2019t tell' };
     const TRUCKS = { motorcycle: 'Motorcycle', car: 'Private vehicle', bus: 'Bus', semi: 'Semi', dump_truck: 'Dump truck', small_truck: 'Smaller work truck', garbage_truck: 'Garbage truck', large_truck: 'Large truck, not a semi', noticed_indoors: 'Noticed indoors', sounds_modified: 'Sounds modified', annoying: 'Annoying' };   // 'annoying' has no button now; it stays so a session saved earlier still shows and exports
     const TAP_EXHAUST = { modified: 'Sounds modified', stock: 'Sounds stock' };   // optional: a vehicle too far away to judge is left unmarked
@@ -199,6 +201,8 @@
     const running = () => session.start !== null && session.end === null;
     const evText = ev => `${ev.dba.toFixed(1)} dBA / ${ev.dbc.toFixed(1)} dBC`;
 
+    // a card is answered when both questions are; a siren needs no 'what made it'. A tapped vehicle has only the exhaust answer.
+    const answered = row => Boolean(row.exhaust) && (!('cls' in row) || row.siren === true || Boolean(row.kind));
     function choiceRow(row, field, options, extra) {
         const box = document.createElement('div'); box.className = 'choices' + (extra || ''); box.setAttribute('role', 'group');
         Object.keys(options).forEach(key => {
@@ -208,7 +212,7 @@
                 if (Date.now() - movedAt < GUARD_MS) return;                // the cards just moved: don't answer the wrong one
                 row[field] = row[field] === key ? '' : key;
                 box.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(row[field] === o.dataset.value)));
-                box.parentElement.classList.toggle('done', Boolean(row.exhaust));
+                box.parentElement.classList.toggle('done', answered(row));
                 save(); count();
                 if (navigator.vibrate) navigator.vibrate(25);
                 keepAwake();
@@ -225,11 +229,17 @@
     }
     const cardTitle = row => `${denver(row.ms).slice(11)} \u00b7 ${evText(row)} \u00b7 ${row.siren ? 'siren (not counted)' : CLASS_SHORT[row.cls] || row.cls}`;
     function addCard(row) {
-        const card = document.createElement('div'); card.className = 'card' + (row.exhaust ? ' done' : '');
+        const card = document.createElement('div'); card.className = 'card' + (answered(row) ? ' done' : '');
         const h = document.createElement('h3');
         h.textContent = cardTitle(row);
         card.appendChild(h);
-        card.appendChild(choiceRow(row, 'exhaust', EXHAUST, ' three'));
+        const ask = (text, field, options) => {
+            const p = document.createElement('p'); p.className = 'ask'; p.textContent = text;
+            const group = choiceRow(row, field, options, ' three'); group.setAttribute('aria-label', text); group.dataset.ask = field;
+            card.append(p, group);
+        };
+        if (!row.siren) ask('What made it?', 'kind', MADE);
+        ask('How did the exhaust sound?', 'exhaust', EXHAUST);
         const label = document.createElement('label'); label.className = 'rev';
         const box = document.createElement('input'); box.type = 'checkbox'; box.checked = row.rev === true;
         box.addEventListener('change', () => { row.rev = box.checked; save(); });
@@ -274,7 +284,7 @@
         if (added.length) { save(); if (navigator.vibrate) navigator.vibrate(60); }
     }
     function count() {
-        const n = session.rows.length, done = session.rows.filter(r => r.exhaust).length;
+        const n = session.rows.length, done = session.rows.filter(answered).length;
         el('total').textContent = n ? `(${done} of ${n} answered)` : '';
         el('empty').hidden = n > 0;
         el('empty').textContent = session.start === null ? 'Press Start session to begin.' : running() ? 'Waiting for a flagged event.' : 'No events were flagged.';
@@ -368,7 +378,7 @@
                 if (ev) ev.siren = true;
                 if (row && !row.siren) {
                     row.siren = true; save();
-                    const card = document.querySelector(`#log .card[data-ms="${ms}"] h3`); if (card) card.textContent = cardTitle(row);
+                    const card = document.querySelector(`#log .card[data-ms="${ms}"] h3`); if (card) { card.textContent = cardTitle(row); card.parentElement.classList.toggle('done', answered(row)); }
                 }
             }
             return null;
