@@ -195,6 +195,7 @@ AUDIO_PASS_CAPTURE = os.getenv("AUDIO_PASS_CAPTURE", "0") == "1"   # research: s
 AUDIO_PASS_CAPTURE_MAX = int(os.getenv("AUDIO_PASS_CAPTURE_MAX", 3000))
 AUDIO_PASS_CAPTURE_FILE = Path(os.getenv("AUDIO_PASS_CAPTURE_FILE", "")) if os.getenv("AUDIO_PASS_CAPTURE_FILE") else None
 LF_FLOOR_DB = float(os.getenv("LF_FLOOR_DB", DECIBEL_THRESHOLD))
+NEAR_MISS_GAP_DB = 10.0   # spotter page only (nothing is counted or uploaded differently): a pass the rules did not count, at the dBC floor, with at least this much bass gap, gets a "near miss" card
 ALERT_COOLDOWN_SECONDS = float(os.getenv("ALERT_COOLDOWN_SECONDS", 5))
 EVENT_MODE = os.getenv("EVENT_MODE", "episode").strip().lower()
 if EVENT_MODE not in ("episode", "cooldown"):
@@ -1322,6 +1323,15 @@ def log_minute(row: dict | None) -> None:
                          (row["minute_start"], json.dumps(row, separators=(",", ":"))))
     except sqlite3.Error:
         log.exception("Failed to store a minute summary")
+
+
+def is_near_miss(row: dict | None) -> bool:
+    """A closed pass that the event rules did not count but that reached the dBC floor with a bass gap (max_dbc minus the dBA read
+    at that same moment) of NEAR_MISS_GAP_DB or more. The spotter page shows these as "near miss" cards so each can be labeled by ear."""
+    if not row or row.get("is_event"):
+        return False
+    gap_dba = row.get("dba_at_max_dbc")
+    return gap_dba is not None and row["max_dbc"] >= LF_FLOOR_DB and row["max_dbc"] - gap_dba >= NEAR_MISS_GAP_DB
 
 
 def log_pass(row: dict | None) -> None:
@@ -2766,6 +2776,8 @@ def sensor_loop() -> None:
                 try:
                     for row in pass_tracker.update(now.timestamp(), samples, event_class, leq, zs, bands, pulse, audio_snapshot):
                         log_pass(row)
+                        if local_feed is not None and is_near_miss(row):   # the spotter beside the meter sees it as the pass closes
+                            local_feed.add_near_miss(row["peak_at"], row["dba_at_max_dbc"], row["max_dbc"])
                 except Exception:
                     log.exception("Pass log error")   # research only: never let it stop the sensor loop
             else:

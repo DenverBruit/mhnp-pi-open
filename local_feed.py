@@ -3,7 +3,8 @@
 The database path adds 15+ seconds: an event is only sent after it ends, then it is uploaded, then the spotter page polls for it.
 This serves the same numbers over the home network straight from the running meter:
 
-    GET /live          JSON: the latest one-second reading, the event in progress (if any), and the recent closed events
+    GET /live          JSON: the latest one-second reading, the event in progress (if any), the recent closed events, and the
+                       recent "near misses" (loud passes the rules did not count; main.py is_near_miss)
     GET /  or /spotter.html    the spotter page (spotter.html next to this file), so it can read /live from the same address
 
 It stores nothing and sends nothing to the database. Only addresses on a private network (home Wi-Fi, loopback) are answered, so
@@ -34,7 +35,9 @@ class LocalFeed:
         self._latest: dict | None = None
         self._open: dict | None = None
         self._events: deque = deque(maxlen=MAX_EVENTS)
+        self._near: deque = deque(maxlen=MAX_EVENTS)
         self._seq = 0
+        self._near_seq = 0
 
     def set_reading(self, ts: str, dba: float, dbc: float, cls: str | None) -> None:
         with self._lock:
@@ -52,6 +55,13 @@ class LocalFeed:
             self._events.append({"seq": self._seq, "ts": ts, "dba": round(dba, 2), "dbc": round(dbc, 2), "cls": cls,
                                  "duration": duration, "siren": False})
 
+    def add_near_miss(self, ts: str, dba: float, dbc: float) -> None:
+        """A pass that closed without being counted but was loud in the bass (main.py is_near_miss). `ts` is the pass's loudest second;
+        dba is the dBA read at the same moment as dbc, so dbc minus dba is its bass gap."""
+        with self._lock:
+            self._near_seq += 1
+            self._near.append({"seq": self._near_seq, "ts": ts, "dba": round(dba, 2), "dbc": round(dbc, 2)})
+
     def mark_siren(self, ts: str) -> None:
         """The siren check (a few seconds later) found this event was a siren."""
         with self._lock:
@@ -62,7 +72,7 @@ class LocalFeed:
     def snapshot(self, station: str | None) -> dict:
         with self._lock:
             return {"station": station, "now_ms": int(time.time() * 1000), "latest": self._latest, "open": self._open,
-                    "events": [dict(e) for e in self._events]}
+                    "events": [dict(e) for e in self._events], "near_misses": [dict(e) for e in self._near]}
 
 
 def private_address(addr: str) -> bool:
