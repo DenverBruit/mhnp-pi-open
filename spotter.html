@@ -66,6 +66,10 @@
     .tap strong { flex: 1 1 12rem; font-size: 1rem; }
     .tap .rev { font-size: 0.95rem; }
     .tap .choices { flex: 1 1 100%; margin: 4px 0 6px; }
+    .pass-note { display: grid; gap: 6px; margin: 6px 0 2px; }
+    .tap .pass-note { flex: 1 1 100%; margin: 2px 0 6px; }
+    .pass-note button { font: inherit; font-size: 0.95rem; font-weight: 700; min-height: 44px; padding: 6px 14px; justify-self: start; color: #fff; background: #333; border: 1px solid #6a6a6a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+    .pass-note input { width: 100%; box-sizing: border-box; }
     .tap button { font: inherit; font-size: 0.95rem; min-height: 44px; padding: 6px 12px; color: #fff; background: #333; border: 1px solid #6a6a6a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
     /* small screens: these come last on purpose, so they override the rules above */
     @media (max-width: 360px) { .live { padding: 8px 12px 10px; } .live-head { gap: 2px 8px; } .choices button { font-size: 0.9rem; } }
@@ -77,7 +81,7 @@
     <h1>Spotter</h1>
     <details class="how"><summary>How this works</summary>
         <p class="lead">Sit or stand where you can see the road by the sensor and press <strong>Start session</strong>. Each time the monitor flags a loud sound, a card appears in the log. Say what it was and how the exhaust sounded.</p>
-        <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). Each card asks two things: what made it, and how the exhaust sounded. For what made it, choose the vehicle you think set off the monitor, not just the closest one. If you are not sure, choose <strong>Can&rsquo;t tell</strong>; a guess is worse than no answer. Judge each one the same way. Every flagged event goes in the CSV, answered or not.</p>
+        <p class="lead">Cards appear a few seconds after a sound ends (up to about 35 s for a long one). Each card asks two things: what made it, and how the exhaust sounded. For what made it, choose the vehicle you think set off the monitor, not just the closest one. If you are not sure, choose <strong>Can&rsquo;t tell</strong>; a guess is worse than no answer. Judge each one the same way. If something else was going on, such as loud music, tap <strong>Add note</strong> on that card and say so. Every flagged event goes in the CSV, answered or not.</p>
         <p class="lead">For any vehicle you want on the record (a motorcycle, a private vehicle, a bus or another large commercial vehicle), tap the matching button at the top of the screen as it passes the sensor, whether or not the monitor flags it. A tap says a vehicle passed; it does not say that vehicle set off the monitor. The card does that. Tick <strong>Others close by</strong> if another vehicle was passing with it. Its readings are looked up later from the time you tapped. Taps and cards share one log, newest first, so you can see what the monitor flagged around each tap.</p>
         <p class="lead">Each vehicle you tap gets its own line in the log with <strong>Sounds modified</strong> and <strong>Sounds stock</strong> buttons. Tap one when you can judge the exhaust, whether or not the monitor flagged the vehicle. If it is too far away to judge, leave both off. Tap again to clear an answer.</p>
         <p class="lead">Indoors, with the window closed, tap <strong>Noticed it indoors</strong> each time you notice a passing vehicle from inside the room. Tap by what you hear, without looking at the cards first, and keep the session running only while you are paying attention: a pass inside the session that you did not tap counts as not noticed.</p>
@@ -227,6 +231,19 @@
         const log = el('log'), next = Array.from(log.children).find(c => Number(c.dataset.ms) <= ms);
         log.insertBefore(node, next || null);
     }
+    // an optional short note on a card or a tapped vehicle ("loud music, not exhaust"); saved as the CSV's last column. Never needed to answer a card.
+    const NOTE_MAX = 140;
+    function noteControl(row) {
+        const wrap = document.createElement('div'); wrap.className = 'pass-note';
+        const open = document.createElement('button'); open.type = 'button';
+        const input = document.createElement('input'); input.type = 'text'; input.maxLength = NOTE_MAX; input.value = row.note || '';
+        input.placeholder = 'Note, e.g. loud music, not exhaust'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Note about this one');
+        const show = on => { input.hidden = !on; open.textContent = on ? 'Hide note' : row.note ? 'Edit note' : 'Add note'; open.setAttribute('aria-expanded', String(on)); };
+        open.addEventListener('click', () => { show(input.hidden); if (!input.hidden) input.focus(); });
+        input.addEventListener('input', () => { row.note = input.value.slice(0, NOTE_MAX); save(); });
+        show(Boolean(row.note));
+        wrap.append(open, input); return wrap;
+    }
     const cardTitle = row => `${denver(row.ms).slice(11)} \u00b7 ${evText(row)} \u00b7 ${row.siren ? 'siren (not counted)' : CLASS_SHORT[row.cls] || row.cls}`;
     function addCard(row) {
         const card = document.createElement('div'); card.className = 'card' + (answered(row) ? ' done' : '');
@@ -245,6 +262,7 @@
         box.addEventListener('change', () => { row.rev = box.checked; save(); });
         label.appendChild(box); label.appendChild(document.createTextNode('Was revving or flooring it'));
         card.appendChild(label);
+        card.appendChild(noteControl(row));
         insertByTime(card, row.ms); movedAt = Date.now();
     }
     // trucks and buses, logged by eye as they pass: only the time is kept here; readings are matched to it later
@@ -260,6 +278,7 @@
         del.addEventListener('click', () => { session.taps.splice(session.taps.indexOf(tap), 1); line.remove(); save(); count(); });
         if (NOTICES.includes(tap.kind)) line.append(what, del);
         else line.append(what, label, del, choiceRow(tap, 'exhaust', TAP_EXHAUST));   // 'Others close by' and the exhaust answer are about vehicles
+        line.appendChild(noteControl(tap));   // last, so the Remove button stays the first button in the line
         insertByTime(line, tap.ms);
     }
     function logTruck(kind) {
@@ -446,13 +465,15 @@
         }
         save(); render(); pollOnce().then(schedulePoll);
     }
+    // a note is free text: no quotes, commas or line breaks, and nothing that a spreadsheet would read as a formula
+    const noteText = r => clean(r.note || '').replace(/^[=+\-@\s]+/, '');
     function csv() {
-        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close';
+        const head = 'session_start_utc,session_end_utc,station,sensor_event_utc,event_time_denver,sensor_event_class,sensor_dba,sensor_dbc,siren,vehicle,exhaust,revving,others_close,note';
         const start = new Date(session.start).toISOString(), end = session.end ? new Date(session.end).toISOString() : '';
         const line = (ms, rest) => [start, end, clean(session.station), new Date(ms).toISOString(), denver(ms)].concat(rest).join(',');
-        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind || '', r.exhaust || '', r.rev ? 'yes' : '', '']) }));
+        const rows = session.rows.map(r => ({ ms: r.ms, text: line(r.ms, [r.cls, r.dba.toFixed(1), r.dbc.toFixed(1), r.siren ? 'yes' : '', r.kind || '', r.exhaust || '', r.rev ? 'yes' : '', '', noteText(r)]) }));
         // a tapped truck or bus: class 'tap', the time it was tapped, no readings
-        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, t.exhaust || '', '', t.others ? 'yes' : '']) }));
+        const taps = session.taps.map(t => ({ ms: t.ms, text: line(t.ms, ['tap', '', '', '', t.kind, t.exhaust || '', '', t.others ? 'yes' : '', noteText(t)]) }));
         return [head].concat(rows.concat(taps).sort((a, b) => a.ms - b.ms).map(r => r.text)).join('\n') + '\n';
     }
     const logged = () => session.rows.length + session.taps.length;
