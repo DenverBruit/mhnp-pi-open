@@ -1729,6 +1729,20 @@ def _boot_time_iso() -> str | None:
     return iso_utc(datetime.fromtimestamp(time.time() - up, timezone.utc).replace(second=0, microsecond=0))
 
 
+def _code_version() -> str | None:
+    """The git version of the code in this folder ('-dirty' = edited on the Pi); None if it can't be read."""
+    try:
+        res = subprocess.run(["git", "-C", str(BASE_DIR), "describe", "--always", "--dirty"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout.strip() or None if res.returncode == 0 else None
+
+
+# Read once, at start-up: it names the code that is running, not whatever is pulled into the folder later.
+CODE_VERSION = _code_version()
+
+
 def bands_mode() -> str | None:
     """What this meter records of the Oct band levels, for the alive message: 'off' (a legacy sensor, an unknown one, or OCT_BANDS=0),
     'peaks' (the 27 bands at each pass's dBA and dBC peaks) or 'series' (every band reading of each pass, OCT_SERIES). None until
@@ -1802,6 +1816,8 @@ class HealthWatch:
             "sensor_reconnects": state.sensor_reconnects,
             "sensor_last_bad_from": state.sensor_last_spell.get("from"),
             "sensor_last_bad_to": state.sensor_last_spell.get("to"),
+            # Which code is running (device_history.sql adds the column; until then the database ignores this)
+            "code_version": CODE_VERSION,
             # Which sensor and what is recorded with it (devices_sensor_model.sql adds the columns; until then the database ignores these)
             "sensor_model": state.sensor_model,
             "bands_mode": bands_mode(),
