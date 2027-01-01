@@ -257,7 +257,7 @@ The code in this repo is public and secret-free, so there is nothing to cut off 
 
 ## About this repo
 
-- **Published as-is.** This is a one-person project in testing. There is no support, no help porting it to other cities,
+- **Published as-is.** This is a small independent project. There is no support, no help porting it to other cities,
   and pull requests may not be reviewed. Bug reports about how events are counted are welcome (Issues). Security
   problems: see `SECURITY.md`.
 - **How events are counted.** An extremely loud vehicle is a sustained event at 85+ dBA, or 85+ dBC with dBC more than 15 dB
