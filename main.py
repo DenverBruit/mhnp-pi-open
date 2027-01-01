@@ -882,7 +882,11 @@ class PassTracker:
         a list of (sample number 0-3, 27 levels). Stops quietly at series_max readings."""
         if not OCT_SERIES or not readings:
             return
-        base = int(round(epoch - self.start_epoch)) * 4
+        # Placed by the clock to the nearest quarter second, not the nearest second: the windows run a little over a second, and
+        # whole-second rounding now and then skipped a label, which looked like a second with no readings.
+        base = int(round((epoch - self.start_epoch) * 4))
+        if self.series:
+            base = max(base, self.series[-1][0] + 1 - readings[0][0])   # never repeat a label if a window comes a touch early
         for i, levels in readings:
             if len(self.series) >= self.series_max:
                 break
