@@ -87,12 +87,13 @@ DEFAULT_LIMIT_DBA = float(os.getenv("DECIBEL_THRESHOLD", 85.0))
 # How far the sensor is from the center of the travel lane. Decibel comparisons depend on measurement
 # distance, so this belongs in the report. Confirm it for each station.
 SENSOR_DISTANCE_FT = float(os.getenv("SENSOR_DISTANCE_FT", 50))
-# Denver Revised Municipal Code sec. 36-8(b) as amended by Council Bill 25-0044 (Feb 2025), which struck Table B.
+# Denver Revised Municipal Code sec. 54-74 (mufflers): requires one that prevents excessive or unusually loud noise, and
+# bans selling or installing parts that make it so. No decibel number. (36-8(b) only asks for a muffler in good working order.)
 # Confirm against Municode and update here (or set ORDINANCE_NOTE) if the code changes.
 # Nov 23 2026: the state statute is now always in the report (it used to be the first sentence cut to fit Denver's box), and
 # Denver's rule is the sentence dropped on a busy day, after the New York comparison.
 MUFFLER_LAW_NOTE = os.getenv("MUFFLER_LAW_NOTE", "Louder-than-stock mufflers are illegal (C.R.S. 42-4-225).")
-ORDINANCE_NOTE = os.getenv("ORDINANCE_NOTE", "Denver requires working mufflers (D.R.M.C. 36-8(b)).")
+ORDINANCE_NOTE = os.getenv("ORDINANCE_NOTE", "Denver bans excessively loud mufflers (D.R.M.C. 54-74).")
 DEFAULT_LF_DELTA = float(os.getenv("LF_DELTA_THRESHOLD", 15.0))
 
 STEP_TIMEOUT_MS = 15_000
@@ -174,7 +175,7 @@ def _short_hour(window: str) -> str:
 def build_summary_description(
     *, summary_date, address, station_name=None, total_count=0, lf_count=0, peak_db=None,
     peak_window=None, limit_dba=DEFAULT_LIMIT_DBA, lf_delta=DEFAULT_LF_DELTA,
-    distance_ft=SENSOR_DISTANCE_FT, location_desc=None,
+    distance_ft=SENSOR_DISTANCE_FT, location_desc=None, lf_floor=None,
 ) -> str:
     """Plain statements of what was measured, with the ordinance limit quoted for reference.
     `location_desc` is the stretch (or block) the report describes; the exact address is never used.
@@ -189,7 +190,8 @@ def build_summary_description(
         peak_note = f" (peak {peak_db:.1f}" + (f", busiest {_short_hour(peak_window)})" if peak_window else ")")
     elif peak_window:
         peak_note = f" (busiest {_short_hour(peak_window)})"
-    rumble_note = f"(dBC >{lf_delta:g} dB above dBA)"
+    floor = lf_floor if lf_floor is not None else limit_dba    # the least dBC a rumble needs (the Pi's LF_FLOOR_DB)
+    rumble_note = f"(dBC {floor:g}+, >{lf_delta:g} dB over dBA)"
     n_all = total_count + lf_count
     findings = []
     if n_all:
@@ -551,7 +553,7 @@ def _file_report(description: str, address: str | None, tag: str, mode: str | No
 def submit_daily_summary_report(
     total_count, summary_date=None, peak_db=None, location_address=None, peak_window=None,
     lf_count=0, station_name=None, limit_dba=None, lf_delta=None, distance_ft=None, report_location=None,
-    before_submit=None, corridor=None, segment=None,
+    before_submit=None, corridor=None, segment=None, lf_floor=None,
 ):
     """Files one summary report for a day. Returns (ok, message, outcome); see _file_report.
 
@@ -575,7 +577,7 @@ def submit_daily_summary_report(
         limit_dba=limit_dba if limit_dba is not None else DEFAULT_LIMIT_DBA,
         lf_delta=lf_delta if lf_delta is not None else DEFAULT_LF_DELTA,
         distance_ft=distance_ft if distance_ft is not None else SENSOR_DISTANCE_FT,
-        location_desc=area,
+        location_desc=area, lf_floor=lf_floor,
     )
     return _file_report(description, form_address, f"summary_{summary_date}", before_submit=before_submit)
 
