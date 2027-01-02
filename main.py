@@ -2127,6 +2127,7 @@ def _process_report(report: dict, station_id: str) -> None:
             station_name=meta.get("name"),
             limit_dba=DECIBEL_THRESHOLD,
             lf_delta=LF_DELTA_THRESHOLD,
+            lf_floor=LF_FLOOR_DB,
             distance_ft=meta.get("sensor_distance_ft"),  # this station's own distance (None -> the default in denver_311)
             report_location=meta.get("report_location"),  # the public point reports are filed at (required)
             corridor=meta.get("corridor"),                 # with segment: "Federal Blvd between W 32nd Ave and W 38th Ave"
